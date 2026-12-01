@@ -1,13 +1,6 @@
 import type { ReportPerson } from "./reporting";
 import { invalidProfile } from "./report-policy";
 
-export const HOLDING_PENDING_PANEL_RU = "Ключ не утверждён экспертной панелью";
-/** Status is frozen from the exact referenced scoring-key row, not inferred
- * from a score's interpretation, the current test delivery or model approval. */
-export function holdingPendingPanel(result: { scoringKeyStatus?: string } | undefined) {
-  return result?.scoringKeyStatus === "preliminary";
-}
-
 const codes = Array.from({ length: 8 }, (_, i) => `C${i + 1}`);
 /** Read only saved evidence. Never resolve an old profile number against the
  * current catalog, or turn missing observations into a score/status. */

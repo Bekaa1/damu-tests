@@ -146,13 +146,13 @@ describe("ordinary client Holding navigation and source-preserving screens", () 
       }
     });
   });
-  it("admin finds the same model in library and settings; the preliminary key notice never reveals keys", async () => {
+  it("admin finds the model in the library and settings without a key-panel notice", async () => {
     await mounted({}, async page => {
       await page.getByRole("heading", { name: "Библиотека тестов" }).waitFor();
       const link = page.getByRole("main").getByRole("link", { name: /Модель компетенций/ });
       await link.waitFor({ timeout: 2_000 });
       expect(await link.getAttribute("href")).toBe("/model");
-      expect(await page.getByText("Ключ не утверждён экспертной панелью", { exact: true }).count()).toBe(1);
+      expect(await page.getByText("Ключ не утверждён экспертной панелью", { exact: true }).count()).toBe(0);
       expect(await page.getByRole("main").textContent()).not.toMatch(/MOST ID|LEAST ID|mostOptionId/);
       await page.getByRole("navigation").getByRole("link", { name: "Настройки", exact: true }).click();
       await page.getByRole("heading", { name: "Настройки организации" }).waitFor();

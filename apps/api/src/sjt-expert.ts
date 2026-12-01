@@ -22,7 +22,7 @@ export async function getSjtExpertKey(ctx: Context) {
     const forms = JSON.parse(await readFile(resolve(process.cwd(), "data/new-forms.json"), "utf8"));
     const form = forms.find((f: any) => f.id === "situations");
     return { questions: form.questions, cases: HOLDING_SJT_CASES, version: 0, ratings: {}, status: "unapproved",
-      holdingModelVersion: HOLDING_MODEL_VERSION, keyPanelLabel: "Ключ не утверждён экспертной панелью" };
+      holdingModelVersion: HOLDING_MODEL_VERSION };
   }
   const d = await definition(),
     row = await db.sjtExpertKey.findFirst({
@@ -40,7 +40,7 @@ export async function saveSjtExpertKey(ctx: Context, body: unknown) {
   requireRole(ctx, "expert");
   const model = await db.competencyModel.findFirst({ where: { organizationId: orgId(ctx) }, orderBy: { version: "desc" } });
   if ((model?.content as any)?.holdingModelVersion === HOLDING_MODEL_VERSION)
-    throw new BadRequestException("Ключ Холдинга остаётся черновым до утверждения экспертной панелью. Формула 28 баллов не заменяется весами; изменения оформляются новой версией с журналом.");
+    throw new BadRequestException("Изменения ключа Холдинга оформляются отдельной версией с записью в журнале.");
   const data = z
     .object({
       version: z.number().int().min(0),

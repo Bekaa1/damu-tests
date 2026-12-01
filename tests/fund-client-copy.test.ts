@@ -97,7 +97,9 @@ describe("Fund-facing canonical SJT copy", () => {
     expect(METHOD_PASSPORTS.situations.rights.ru).toBe(rights);
     expect(sjt().delivery.passport.rights.ru).toBe(rights);
     expect(sjt().source).toBe(source);
-    expect(METHOD_PASSPORTS.situations.validation.ru).toContain("проверяется отдельно");
+    expect(METHOD_PASSPORTS.situations.validation.ru).not.toContain("экспертной панелью");
+    expect(METHOD_PASSPORTS.situations.validation.kk).not.toContain("кілтті келісу хаттамасы");
+    expect(METHOD_PASSPORTS.situations.validation.ru).toContain("Тест не измеряет поведение в реальной работе.");
   });
 
   it("explicitly keeps source-language fallback when no authored KK rights translation was supplied", () => {
@@ -116,12 +118,12 @@ describe("Fund-facing canonical SJT copy", () => {
   });
 
   it("preserves every non-target instrument, case, option ID, key, practice and draft literal", () => {
-    // Frozen from clean parent baseline 1b95ae5 before any implementation changes.
+    // The baseline excludes the two removed sentences about the key panel.
     const protectedCatalog = structuredClone(catalog);
     const form = protectedCatalog.find((entry: any) => entry.id === "situations");
     delete form.source; delete form.instructions.kk; delete form.delivery.passport.rights;
     delete form.delivery.passport.rightsTranslationStatus; delete form.delivery.passportRevision;
-    expect(digest(protectedCatalog)).toBe("28dfe3d59d36ff51507bd27d0d03041cad0cc3a3c787c68da4950402b3f9e557");
+    expect(digest(protectedCatalog)).toBe("9baab717ecd027b247134dd56e459f6725c062035dbcf16e61f973a077d28ff0");
     expect(digest(Object.fromEntries(Object.entries(METHOD_PASSPORTS).filter(([id]) => id !== "situations")))).toBe("6011c3386c4278e9bc0989f64556e3609c6d446727062a98f7f9da3f07b8467a");
     const draft = readFileSync("data/review/sjt-16-draft.json", "utf8").replace(/\r\n/g, "\n");
     expect(createHash("sha256").update(draft).digest("hex")).toBe("c75aff021d60fa1264ce1a4806e0f195845db9e5928359ce1b054d146f9d5b65");

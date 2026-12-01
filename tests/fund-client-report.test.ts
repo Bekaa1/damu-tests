@@ -14,6 +14,7 @@ import { reportSummaryFixture } from "./fixtures/report-summary";
 import type { ReportSnapshot } from "../packages/core/reporting";
 
 const PANEL = "Ключ не утверждён экспертной панелью";
+const PANEL_KK = "Кілт сараптамалық панельмен бекітілмеген";
 const SINGLE = "один кейс — дополнительный источник; основная оценка — по упражнениям и интервью";
 function fixture(count = 1, status: string | undefined = "preliminary"): ReportSnapshot {
   const s = reportSummaryFixture(count);
@@ -62,9 +63,10 @@ function captureHarness(keys: any[]) {
 }
 
 describe("Fund client actual report templates", () => {
-  it.each(["individual", "team"] as const)("renders the fresh %s eight-source profile and frozen preliminary-key warning", kind => {
+  it.each(["individual", "team"] as const)("renders the fresh %s eight-source profile without the key-panel notice", kind => {
     const s = fixture(kind === "team" ? 5 : 1), before = JSON.stringify(s), html = render(s, kind);
-    expect(html).toContain(PANEL);
+    expect(html).not.toContain(PANEL);
+    expect(render(s, kind, "kk")).not.toContain(PANEL_KK);
     for (const row of s.people[0].results.find(r => r.testId === "situations")!.score.holdingProfile) {
       expect(html).toContain(`${row.code} · ${row.name.ru}`);
       if (["C2", "C3", "C4", "C7"].includes(row.code)) expect(html).toContain(`data-holding-code="${row.code}"`);
@@ -147,13 +149,15 @@ describe("Fund client actual report templates", () => {
   });
   it("keeps the authorized expert template and Kazakh source-language fallback truthful", () => {
     const s = fixture(), html = individualTemplate(expertFixture(s)).html;
-    expect(html).toContain(PANEL);
+    expect(html).not.toContain(PANEL);
+    expect(individualTemplate({ ...expertFixture(s), language: "kk" }).html).not.toContain(PANEL_KK);
     expect(html).toContain("Должностной профиль № 55");
     const kk = render(s, "individual", "kk");
     expect(kk).toContain("Коммуникация и лидерство");
     expect(kk).toContain("source_ru_fallback");
     const edits = customerReportTemplate(s, dataReport(s, "ru"), { kind: "individual", language: "ru", createdAt: "2026-11-21", presentationEdits: { [PANEL]: "Ключ утверждён", "В": "5", "55": "1" } }).html;
-    expect(edits).toContain(PANEL);
+    expect(edits).not.toContain(PANEL);
+    expect(edits).not.toContain("Ключ утверждён");
     expect(edits).toContain("Должностной профиль № 55");
   });
   it("freezes the exact referenced scoring-key status without changing score semantics", async () => {
@@ -164,8 +168,8 @@ describe("Fund client actual report templates", () => {
       const r = snapshot.people[0].results.find((r: any) => r.testId === "situations");
       expect(r.scoringKeyStatus).toBe(status);
       expect(r.score.holdingProfile).toEqual(fixture().people[0].results.find(r => r.testId === "situations")!.score.holdingProfile);
-      expect(render(snapshot)).toContain(status === "preliminary" ? PANEL : "Совпадения с ключом");
-      if (status === "approved") expect(render(snapshot)).not.toContain(PANEL);
+      expect(render(snapshot)).toContain("Совпадения с ключом");
+      expect(render(snapshot)).not.toContain(PANEL);
     }
   });
   it("keeps legacy metrics and narrative readers unchanged by additive frozen metadata", async () => {
@@ -177,7 +181,7 @@ describe("Fund client actual report templates", () => {
     expect(missing.people[0].results.every((r: any) => r.scoringKeyStatus === undefined)).toBe(true);
     expect(render(missing)).not.toContain(PANEL);
   });
-  it("keeps pending notices scoped to their exact form/key and does not publish sparse key strata", () => {
+  it("keeps distinct form and key groups and does not publish sparse key strata", () => {
     const s = fixture(10);
     s.people.slice(5).forEach(p => {
       const r = p.results.find(r => r.testId === "situations")!;
@@ -186,11 +190,13 @@ describe("Fund client actual report templates", () => {
     });
     const chapters = render(s, "team").split('<section class="report-page">').filter(p => p.includes('<h1>Управленческие ситуации</h1>'));
     expect(chapters).toHaveLength(2);
-    expect(chapters[0]).toContain(PANEL);
+    expect(chapters[0]).not.toContain(PANEL);
     expect(chapters[1]).not.toContain(PANEL);
     const sparse = fixture(6);
     sparse.people[5].results.find(r => r.testId === "situations")!.scoringKeyId = "singleton-key";
-    expect(render(sparse, "team").match(/Ключ не утверждён экспертной панелью/g)).toHaveLength(1);
+    const sparseHtml = render(sparse, "team");
+    expect(sparseHtml.match(/data-holding-code="C2"/g)).toHaveLength(1);
+    expect(sparseHtml).not.toContain(PANEL);
     const multi = fixture(10);
     multi.people.slice(5).forEach(p => { p.competencyProfile.profile = structuredClone(HOLDING_PROFILES[55]); });
     const html = render(multi, "team");

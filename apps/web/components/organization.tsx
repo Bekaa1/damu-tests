@@ -1078,7 +1078,6 @@ export function Library() {
                 <div className="method-note">
                   {t("Версия", "Нұсқа")} {v?.version} · RU / ҚАЗ
                 </div>
-                {m.direction === "situations" && (v?.delivery?.holdingModelVersion || v?.delivery?.keyPanelStatus === "unapproved") && <p className="notice warning" lang="ru">Ключ не утверждён экспертной панелью</p>}
                 <Button variant="secondary" onClick={() => setDetail(m)}>
                   {t("О методике", "Әдістеме туралы")}
                   <ArrowUpRight size={14} />

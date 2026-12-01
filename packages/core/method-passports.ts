@@ -116,8 +116,8 @@ export const METHOD_PASSPORTS: Record<string, Passport> = {
     rights: { ru: sjtRightsText, kk: sjtRightsText },
     rightsTranslationStatus: "source_language_fallback",
     validation: {
-      ru: `${pilot.ru} Протокол согласования ключа экспертной панелью проверяется отдельно. Тест не измеряет поведение в реальной работе.`,
-      kk: `${pilot.kk} Сарапшылар тобының кілтті келісу хаттамасы бөлек тексеріледі. Тест нақты жұмыстағы мінез-құлықты өлшемейді.`,
+      ru: `${pilot.ru} Тест не измеряет поведение в реальной работе.`,
+      kk: `${pilot.kk} Тест нақты жұмыстағы мінез-құлықты өлшемейді.`,
     },
     links: [],
   },

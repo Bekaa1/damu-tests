@@ -32,7 +32,7 @@ try{
  assert.equal(members.length,65);
  for(const member of members){const p=HOLDING_PROFILES.find(p=>p.profileRow===member.profileRow)!;assert(p);assert.equal(member.unit,p.unit);assert.equal(member.position,p.position);assert.equal(member.block,p.block);assert.equal(member.targetLevelModel,'В');}
  for(const pair of [[55,56],[58,59]])assert.notEqual(members.find(m=>m.profileRow===pair[0])!.id,members.find(m=>m.profileRow===pair[1])!.id);
- const sjt=await request('/sjt-expert-key');assert.equal(sjt.questions.length,14);assert.equal(sjt.cases.length,14);assert.equal(sjt.status,'unapproved');assert.equal(sjt.keyPanelLabel,'Ключ не утверждён экспертной панелью');
+ const sjt=await request('/sjt-expert-key');assert.equal(sjt.questions.length,14);assert.equal(sjt.cases.length,14);assert.equal(sjt.status,'unapproved');assert.equal(sjt.keyPanelLabel,undefined);
  await request('/sjt-expert-key',{version:0,approve:true,ratings:{}},400);
  const member=members.find(m=>m.profileRow===65)!;
  // Explicit synthetic setup only; never pretend a fixture is an observed interview.

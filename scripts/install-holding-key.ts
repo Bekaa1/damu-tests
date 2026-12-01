@@ -20,7 +20,7 @@ export async function installHoldingKey(db:PrismaClient, options:{apply?:boolean
   const previous=version.keys.find(k=>k.version===HOLDING_MODEL_VERSION) || null;
   const action=holdingKeyInstallAction(previous,config);
   const configSha256=holdingKeyFingerprint(config);
-  const plan={action,testVersionId:version.id,keyVersion:HOLDING_MODEL_VERSION,questionCount:questions.length,answerKeyChanges:0,status:'preliminary',expertPanelStatus:'Ключ не утверждён экспертной панелью',configSha256};
+  const plan={action,testVersionId:version.id,keyVersion:HOLDING_MODEL_VERSION,questionCount:questions.length,answerKeyChanges:0,status:'preliminary',configSha256};
   if(!options.apply)return {...plan,dryRun:true,keyId:previous?.id??null};
   if(action==='unchanged')return {...plan,dryRun:false,keyId:previous!.id};
   return db.$transaction(async tx=>{
@@ -29,7 +29,7 @@ export async function installHoldingKey(db:PrismaClient, options:{apply?:boolean
     if(holdingKeyInstallAction(concurrent,config)==='unchanged')return {...plan,action:'unchanged',dryRun:false,keyId:concurrent!.id};
     const answers=Object.fromEntries(questions.map(q=>[q.id,{most:config.items[q.id].most!,least:config.items[q.id].least!}]));
     const key=await tx.scoringKey.create({data:{testVersionId:version.id,version:HOLDING_MODEL_VERSION,algorithm:'sjt',config:config as any,source:'Данные_для_AssessFlow_модель_Холдинга_21_11_26.xlsx, листы 3–4',status:'preliminary',approvedBy:null,approvedAt:null,controlExamples:[{name:'Все исходные ID совпадают с черновым ключом, 28/28',answers,expected:calculateScore('sjt',config,questions,answers)}] as any}});
-    await tx.testVersion.update({where:{id:version.id},data:{delivery:{...(version.delivery as object),holdingModelVersion:HOLDING_MODEL_VERSION,keyPanelStatus:'unapproved',keyPanelLabel:'Ключ не утверждён экспертной панелью'}}});
+    await tx.testVersion.update({where:{id:version.id},data:{delivery:{...(version.delivery as object),holdingModelVersion:HOLDING_MODEL_VERSION,keyPanelStatus:'unapproved'}}});
     await tx.auditLog.create({data:{organizationId:null,actorId:options.actorId||'local-holding-install',action:'scoring.key_version_created',entityId:key.id,detail:{previousKeyId:original.id,newKeyId:key.id,version:HOLDING_MODEL_VERSION,reason:options.reason!,source:'Holding 21.11.2026 sheet3',configSha256,answerKeyChanges:0}}});
     return {...plan,dryRun:false,keyId:key.id};
   });

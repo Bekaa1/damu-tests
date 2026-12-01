@@ -16,16 +16,16 @@ describe('Holding admin key is a 14-case unapproved source, not the archived wei
   const code=ts.transpileModule(readFileSync('apps/web/components/expert-setup.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
   runInNewContext(code,{exports:module,require:(id:string)=>id==='./ui'?ui:id.endsWith('/holding')?holding:require(id)});
   const html=renderToStaticMarkup(React.createElement(module.SjtExpertSetup));
-  expect(html).toContain('Ключ не утверждён экспертной панелью');
+  expect(html).not.toContain('Ключ не утверждён экспертной панелью');
   expect((html.match(/data-holding-case=/g)||[])).toHaveLength(14);
   expect(html).not.toContain('Утвердить экспертный ключ');expect(html).not.toContain('Оценка одного специалиста');
   expect(html).not.toContain('<select');
  });
  beforeEach(()=>{vi.clearAllMocks();m.model.mockResolvedValue({content:{holdingModelVersion:'holding-2026-11-21'}});m.key.mockResolvedValue(null);m.transaction.mockImplementation(()=>{throw Error('unsafe archived weight write reached');});});
- it('returns fourteen literal mappings and the exact unapproved-panel label',async()=>{
+ it('returns fourteen literal mappings and the internal key status',async()=>{
   const key=await getSjtExpertKey({} as any) as any;
   expect(key.holdingModelVersion).toBe('holding-2026-11-21');expect(key.questions).toHaveLength(14);
-  expect(key.keyPanelLabel).toBe('Ключ не утверждён экспертной панелью');expect(key.status).toBe('unapproved');
+  expect(key).not.toHaveProperty('keyPanelLabel');expect(key.status).toBe('unapproved');
   expect(key.cases.find((c:any)=>c.caseNumber===1)).toMatchObject({competencyCode:'C2',indicatorCode:'C2.2',additionalIndicatorCode:'C2.3'});
  });
  it('does not allow the archived single-expert weighted editor to approve or replace the Holding key',async()=>{

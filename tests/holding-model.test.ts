@@ -266,7 +266,7 @@ describe("Holding reachable UI and schema contract",()=>{
     runInNewContext(code,{exports:ui,require:(id:string)=>id==="./ui"?{useApp:()=>({t:(ru:string)=>ru,loc:(v:any)=>v.ru,notify:()=>{}}),useData:()=>({loading:false,data:{questions:holding.HOLDING_SJT_CASES.map((c:any)=>({id:c.questionId,text:{ru:c.questionId},options:[]})),ratings:{}}}),Panel:box,LoadState:box,Button:box,Field:box}:id.endsWith("/holding")?holding:realRequire(id)});
     const html=renderToStaticMarkup(React.createElement(ui.SjtExpertSetup));
     expect(html).toContain("Открыть 14 ситуаций для оценки");
-    expect(html).toContain("Ключ не утверждён экспертной панелью");
+    expect(html).not.toContain("Ключ не утверждён экспертной панелью");
     expect((html.match(/data-holding-case=/g)||[])).toHaveLength(14);
   });
   it("wires Analytics through the privacy helper and discloses no small-group labels or method strata",async()=>{
