@@ -5,7 +5,7 @@ import { hasCurrentConsent } from "../../../packages/core/pilot";
 import { clearExpiredParticipantCache } from "../../../packages/core/pilot-cache";
 import { alignOfflineSession, cacheOfflineSession, clearOfflineSession, restoreOfflineSession } from "./offline-session";
 import { CompetencyModelEditor } from "./competencies";
-import { useEffect, useState, useCallback, type ReactNode } from "react";
+import { useEffect, useState, useCallback, useRef, type ReactNode } from "react";
 import { ParticipantScheduleFrame } from "./participant-schedule";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -72,6 +72,10 @@ export function Application() {
     [mobile, setMobile] = useState(false),
     [toast, setToast] = useState<{ text: string; type: string } | null>(null),
     [help, setHelp] = useState(false);
+  const interviewExitGuard = useRef<(() => boolean) | null>(null);
+  const guardNavigation = (event: { preventDefault(): void }) => {
+    if (interviewExitGuard.current?.() === false) event.preventDefault();
+  };
   const t = (ru: string, kk: string) => (locale === "kk" ? kk : ru);
   const reload = useCallback(async () => {
     setLoading(true);
@@ -333,7 +337,7 @@ export function Application() {
     .join(" · ");
   let page =
     isEmployee && path.startsWith("/interview/") ? (
-      <InterviewPage key={path} id={path.split("/")[2]} />
+      <InterviewPage key={path} id={path.split("/")[2]} exitGuard={interviewExitGuard} />
     ) : isEmployee && !path.startsWith("/test/") ? (
       <EmployeeHome />
     ) : path === "/cabinet" ? (
@@ -431,7 +435,7 @@ export function Application() {
           />
         )}
         <aside className={`sidebar ${mobile ? "open" : ""}`}>
-          <Link className="brand-link" href={isEmployee ? "/cabinet" : "/"}>
+          <Link className="brand-link" href={isEmployee ? "/cabinet" : "/"} onNavigate={guardNavigation}>
             <Brand />
           </Link>
           <div className="workspace-label">
@@ -451,6 +455,7 @@ export function Application() {
               <Link
                 key={n.href}
                 href={n.href}
+                onNavigate={guardNavigation}
                 className={`nav-item ${path === n.href || (n.href === "/people" && path.startsWith("/people/")) || (n.href === "/reports" && path === "/team-reports") ? "active" : ""} ${i === 4 ? "nav-divider" : ""}`}
               >
                 <n.icon size={19} />
@@ -537,6 +542,7 @@ export function Application() {
                   className="icon-btn"
                   title={t("Выйти", "Шығу")}
                   onClick={async () => {
+                    if (interviewExitGuard.current?.() === false) return;
                     await post("/auth/sign-out");
                     clearOfflineSession(localStorage);
                     setMe(null);

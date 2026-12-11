@@ -2989,6 +2989,7 @@ tbody tr:hover {
 .interview-questions li::marker { font-weight: 700; }
 .interview-preview {
   width: 100%;
+  transform: scaleX(-1);
   aspect-ratio: 16 / 9;
   object-fit: cover;
   border-radius: 8px;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowLeft, Video } from "lucide-react";
 import type { LocalTrack, Room } from "livekit-client";
 import { interviewConsentText, interviewTitle } from "../../../packages/core/interview";
@@ -16,6 +16,7 @@ type Details = Assignment & {
   instructions: Record<Language, string[]>;
   minimumSeconds: number;
 };
+type ExitGuard = RefObject<(() => boolean) | null>;
 type Access = { id: string; url: string; token: string };
 type RecordingStatus = { state: string; remainingSeconds: number; finishRequested: boolean };
 type Capture = {
@@ -81,23 +82,30 @@ export function InterviewInvitation() {
   );
 }
 
-export function InterviewPage({ id }: { id: string }) {
+export function InterviewPage({ id, exitGuard }: { id: string; exitGuard: ExitGuard }) {
   const { t, loc } = useApp();
   const { data, loading, error } = useData<Details>("/interviews/" + id);
   return (
     <div className="stack">
-      <a href="/cabinet" className="text-link">
+      <a
+        href="/cabinet"
+        className="text-link"
+        onClick={event => {
+          if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey &&
+              exitGuard.current?.() === false) event.preventDefault();
+        }}
+      >
         <ArrowLeft size={15} /> {t("Мой кабинет", "Жеке кабинет")}
       </a>
       <PageTitle title={loc(interviewTitle)} />
       <LoadState loading={loading} error={error}>
-        {data && <InterviewWorkspace key={id} assignment={data} />}
+        {data && <InterviewWorkspace key={id} assignment={data} exitGuard={exitGuard} />}
       </LoadState>
     </div>
   );
 }
 
-function InterviewWorkspace({ assignment }: { assignment: Details }) {
+function InterviewWorkspace({ assignment, exitGuard }: { assignment: Details; exitGuard: ExitGuard }) {
   const { locale, t } = useApp();
   const [phase, setPhase] = useState(assignment.status);
   const [consent, setConsent] = useState(false);
@@ -111,6 +119,43 @@ function InterviewWorkspace({ assignment }: { assignment: Details }) {
   useEffect(() => {
     if (phase === "recording" && current.current) questions.current?.scrollIntoView({ block: "start" });
   }, [phase]);
+
+  useEffect(() => {
+    if (phase !== "recording" || !current.current) return;
+    const activeCapture = () => {
+      const capture = current.current;
+      return capture && !capture.stopped && !capture.finishing ? capture : null;
+    };
+    const confirmExit = () => {
+      const capture = activeCapture();
+      if (!capture) return true;
+
+      const warning = locale === "kk"
+        ? "Жазба жүріп жатыр. Сұхбаттан шығасыз ба?"
+        : "Идёт запись. Выйти из интервью?";
+      const consequence = locale === "kk"
+        ? "Жазба үзіледі. Сұхбатты қайта бастау қажет болады. Шығуды растайсыз ба?"
+        : "Запись прервётся. Интервью придётся начать заново. Подтвердить выход?";
+      if (!window.confirm(warning) || !window.confirm(consequence)) return false;
+
+      abandon(capture);
+      current.current = null;
+      setPhase("interrupted");
+      return true;
+    };
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (!activeCapture()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+
+    exitGuard.current = confirmExit;
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => {
+      if (exitGuard.current === confirmExit) exitGuard.current = null;
+      window.removeEventListener("beforeunload", beforeUnload);
+    };
+  }, [exitGuard, locale, phase]);
 
   useEffect(() => {
     function onHide() {
@@ -199,7 +244,8 @@ function InterviewWorkspace({ assignment }: { assignment: Details }) {
         abandon(capture);
         return;
       }
-      const room = new Room();
+      // beforeunload can be cancelled. Stop capture on pagehide instead.
+      const room = new Room({ disconnectOnPageLeave: false });
       capture.room = room;
       const lost = () => fail(capture, null);
       room.on(RoomEvent.Disconnected, lost).on(RoomEvent.Reconnecting, lost);
