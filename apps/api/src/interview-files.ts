@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -23,10 +23,16 @@ export async function readInterviewPart(workspace: string, segment: number, inde
 
 export async function writeInterviewPart(workspace: string, segment: number, index: number, bytes: Buffer) {
   const directory = interviewPartsPath(workspace);
-  await mkdir(directory, { recursive: true });
+  const created = await mkdir(directory, { recursive: true, mode: 0o770 });
+  if (created || (segment === 0 && index === 0)) {
+    // The API uploads over SFTP and the encoder runs with a different UID.
+    // chmod is explicit so the uploader's umask cannot drop group write access.
+    await chmod(workspace, 0o2770);
+    await chmod(directory, 0o2770);
+  }
   const temporary = join(directory, randomUUID() + ".tmp");
   try {
-    await writeFile(temporary, bytes, { flag: "wx" });
+    await writeFile(temporary, bytes, { flag: "wx", mode: 0o640 });
     await rename(temporary, partPath(workspace, segment, index));
   } finally {
     await rm(temporary, { force: true });
