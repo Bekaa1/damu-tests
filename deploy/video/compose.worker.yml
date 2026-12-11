@@ -13,7 +13,7 @@ services:
     environment:
       VIDEO_RECORDINGS_DIR: /out
       REDIS_URL: redis://127.0.0.1:19479
-      VIDEO_CONVERSION_CONCURRENCY: "3"
+      VIDEO_CONVERSION_CONCURRENCY: "4"
     volumes:
       - type: bind
         source: ${LIVE_RECORDINGS_DIR:?}

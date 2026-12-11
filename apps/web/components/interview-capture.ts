@@ -33,6 +33,7 @@ type Segment = {
   number: number;
   startedAt: number;
   baseMs: number;
+  flushAfter: number;
   stoppedAt?: number;
   stop?: Promise<void>;
   writes: Promise<void>;
@@ -57,6 +58,7 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
   const [hasDraft, setHasDraft] = useState(false);
   const [failed, setFailed] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [uploadDelayMs] = useState(() => Math.random() * interviewFragmentIntervalMs);
   const state = useRef(phase);
   const draft = useRef<InterviewDraft | null>(null);
   const capture = useRef<Segment | null>(null);
@@ -201,6 +203,7 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
         if (offset + interviewChunkBytes >= blob.size) next.elapsedMs = elapsedMs;
         await saveInterviewDraft(next, { segment: segment.number, index, blob: blob.slice(offset, offset + interviewChunkBytes) });
         Object.assign(current, next);
+        segment.flushAfter = performance.now() + uploadDelayMs;
       }
     });
     segment.writes = queued;
@@ -264,6 +267,10 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
       for (const [segment, count] of counts.entries()) {
         for (let index = current.uploaded[segment] ?? 0; index < count; index++) {
           if (!alive.current || draft.current !== current || siteOfflineAt.current !== null) return;
+          const active = capture.current;
+          // Spread uploads from simultaneous starts. Send the backlog and final fragments immediately.
+          if (active?.number === segment && !active.stoppedAt && index + 1 === current.counts[segment] &&
+              performance.now() < active.flushAfter) return;
           const chunk = await readInterviewChunk(current.id, segment, index);
           if (!chunk) throw new Error("Missing saved interview fragment");
           await api("/video/" + current.id + "/interview-buffer/chunks?segment=" + segment + "&index=" + index, {
@@ -332,8 +339,10 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
       });
       const segment: Segment = {
         media, recorder, broadcasting: false, number: current.counts.length,
-        baseMs: current.elapsedMs, startedAt: performance.now(), writes: Promise.resolve(),
+        baseMs: current.elapsedMs, startedAt: performance.now(), flushAfter: 0, writes: Promise.resolve(),
       };
+      lastCheck.current = Date.now() - interviewStatusIntervalMs +
+        uploadDelayMs * interviewStatusIntervalMs / interviewFragmentIntervalMs;
       capture.current = segment;
       recorder.addEventListener("dataavailable", event => buffer(segment, event.data));
       const deviceStopped = () => {

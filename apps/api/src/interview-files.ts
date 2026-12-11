@@ -31,8 +31,9 @@ export async function stageInterviewPart(workspace: string, segment: number, ind
     await chmod(directory, 0o2770);
   }
   const temporary = join(directory, randomUUID() + ".tmp");
+  let published = false;
   const writePart = () => writeFile(temporary, bytes, { flag: "wx", mode: 0o640 });
-  const discard = () => rm(temporary, { force: true });
+  const discard = async () => { if (!published) await rm(temporary, { force: true }); };
   try {
     if (segment === 0 && index === 0) await ensureArchiveDirectory();
     try {
@@ -46,7 +47,13 @@ export async function stageInterviewPart(workspace: string, segment: number, ind
     await discard().catch(() => {});
     throw error;
   }
-  return { publish: () => rename(temporary, partPath(workspace, segment, index)), discard };
+  return {
+    async publish() {
+      await rename(temporary, partPath(workspace, segment, index));
+      published = true;
+    },
+    discard,
+  };
 }
 
 export async function hasInterviewParts(workspace: string, manifest: number[]) {
