@@ -11,7 +11,7 @@ import {
 } from "@nestjs/common";
 import type { Response } from "express";
 import { AccessGuard, type AuthRequest } from "./access";
-import { assignedInterviews, assignInterviews, interviewDetails, myInterview } from "./interviews";
+import { assignedInterviews, assignInterviews, grantInterviewRetake, interviewDetails, myInterview } from "./interviews";
 import {
   abandonInterview,
   acceptVideo,
@@ -32,11 +32,22 @@ export class VideoController {
   @Get("my/interview") myInterview(@Req() r: AuthRequest, @Query("campaignId") campaignId: string) {
     return myInterview(r.ctx, campaignId);
   }
-  @Get("interviews") interviews(@Req() r: AuthRequest, @Query("campaignId") campaignId: string) {
-    return assignedInterviews(r.ctx, campaignId);
+  @Get("interviews") interviews(
+    @Req() r: AuthRequest,
+    @Query("campaignId") campaignId: string,
+    @Query("membershipId") membershipId?: string,
+  ) {
+    return assignedInterviews(r.ctx, campaignId, membershipId);
   }
   @Post("interviews/assign") assign(@Req() r: AuthRequest, @Body() body: unknown) {
     return assignInterviews(r.ctx, body);
+  }
+  @Post("people/:membershipId/interview-retake") retake(
+    @Req() r: AuthRequest,
+    @Param("membershipId") membershipId: string,
+    @Body() body: unknown,
+  ) {
+    return grantInterviewRetake(r.ctx, membershipId, body);
   }
   @Get("interviews/:id") interview(@Req() r: AuthRequest, @Param("id") id: string) {
     return interviewDetails(r.ctx, id);

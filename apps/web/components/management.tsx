@@ -53,7 +53,7 @@ import {
 import { AddPerson } from "./organization";
 import { QualityReview } from "./quality-review";
 import { ConsentRecord } from "./consent";
-import { RetakeAction, AttemptHistory } from "./retakes";
+import { RetakeAction, AttemptHistory, InterviewRetakeAction } from "./retakes";
 import { displayAttemptStatus } from "../../../packages/core/assessment-policy";
 import { holdingReportProfile, HOLDING_SINGLE_CASE_NOTE_RU, HOLDING_PROFILE_UNAVAILABLE_RU } from "../../../packages/core/report-policy";
 export function Participant({ id }: { id: string }) {
@@ -97,6 +97,9 @@ export function Participant({ id }: { id: string }) {
                     data={data}
                     onSaved={refresh}
                   />
+                )}
+                {data.member.role === "employee" && (
+                  <InterviewRetakeAction key={id + ":" + campaign} membershipId={data.member.id} />
                 )}
                 {me.role !== "expert" && (
                   <Button

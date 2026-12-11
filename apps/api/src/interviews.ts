@@ -1,4 +1,4 @@
-import { ForbiddenException, NotFoundException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import type { InterviewAssignment, Prisma, VideoSession } from "@prisma/client";
 import { z } from "zod";
 import {
@@ -14,15 +14,15 @@ import { videoCampaign } from "./video-scope";
 const latestRecording = {
   orderBy: { createdAt: "desc" },
   take: 1,
-  select: { id: true, state: true, finishRequestedAt: true },
+  select: { id: true, state: true, finishRequestedAt: true, interviewRound: true },
 } satisfies Prisma.VideoSessionFindManyArgs;
 
 function interviewStatus(
-  assignment: Pick<InterviewAssignment, "completedAt">,
-  record?: Pick<VideoSession, "state" | "finishRequestedAt">,
+  assignment: Pick<InterviewAssignment, "completedAt" | "round">,
+  record?: Pick<VideoSession, "state" | "finishRequestedAt" | "interviewRound">,
 ) {
   if (assignment.completedAt) return "completed";
-  if (!record) return "assigned";
+  if (!record || (record.interviewRound ?? 1) !== assignment.round) return "assigned";
   switch (record.state) {
     case "connecting":
     case "starting":
@@ -99,17 +99,17 @@ const cohort = (organizationId: string, campaignId: string) => ({
   assignments: { some: { campaignId, organizationId } },
 });
 
-export async function assignedInterviews(ctx: Context, campaignId: string) {
+export async function assignedInterviews(ctx: Context, campaignId: string, membershipId?: string) {
   requireInterviewAdmin(ctx);
   const organizationId = ctx.org!.id;
   if (videoCampaign(organizationId) !== campaignId) throw new NotFoundException();
   const rows = await db.membership.findMany({
-    where: cohort(organizationId, campaignId),
+    where: { ...cohort(organizationId, campaignId), id: membershipId },
     select: {
       id: true, unit: true, position: true, user: { select: { name: true } },
       interviews: {
         where: { campaignId },
-        select: { id: true, completedAt: true, videoSessions: latestRecording },
+        select: { id: true, completedAt: true, round: true, videoSessions: latestRecording },
       },
     },
     orderBy: [{ user: { name: "asc" } }, { id: "asc" }],
@@ -117,7 +117,47 @@ export async function assignedInterviews(ctx: Context, campaignId: string) {
   return rows.map(({ id, unit, position, user, interviews }) => ({
     id, unit, position, name: user.name,
     status: interviews[0] ? interviewStatus(interviews[0], interviews[0].videoSessions[0]) : "unassigned",
+    round: interviews[0]?.round,
   }));
+}
+
+export async function grantInterviewRetake(ctx: Context, membershipId: string, input: unknown) {
+  requireInterviewAdmin(ctx);
+  const { campaignId, round } = z.object({
+    campaignId: z.string().min(1),
+    round: z.number().int().positive(),
+  }).parse(input);
+  const organizationId = ctx.org!.id;
+  if (videoCampaign(organizationId) !== campaignId) throw new NotFoundException();
+
+  return db.$transaction(async (tx) => {
+    const where = {
+      organizationId,
+      campaignId,
+      membershipId,
+      membership: { role: "employee", status: "active" },
+      campaign: { status: "active" },
+    } satisfies Prisma.InterviewAssignmentWhereInput;
+    const assignment = await tx.interviewAssignment.findFirst({ where });
+    if (!assignment) throw new NotFoundException("Интервью не назначено в активной кампании");
+    if (assignment.round === round + 1 && !assignment.completedAt) return { round: assignment.round };
+    if (!assignment.completedAt || assignment.round !== round)
+      throw new ConflictException("Повторное интервью можно назначить после завершения текущего");
+
+    const nextRound = round + 1;
+    const updated = await tx.interviewAssignment.updateMany({
+      where: { ...where, id: assignment.id, completedAt: assignment.completedAt, round },
+      data: { round: nextRound, completedAt: null },
+    });
+    if (!updated.count) throw new ConflictException("Статус интервью изменился. Обновите страницу.");
+    await tx.auditLog.create({
+      data: {
+        organizationId, actorId: ctx.user.id, entityId: assignment.id, action: "interview.retake",
+        detail: json({ membershipId, previousCompletedAt: assignment.completedAt, round: nextRound }),
+      },
+    });
+    return { round: nextRound };
+  });
 }
 
 export async function assignInterviews(ctx: Context, input: unknown) {

@@ -2,7 +2,46 @@
 import { useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { displayAttemptStatus } from "../../../packages/core/assessment-policy";
-import { useApp, post, Button, Modal, Field, Panel, Badge, date } from "./ui";
+import { useApp, useData, post, Button, Modal, Field, Panel, Badge, date } from "./ui";
+
+export function InterviewRetakeAction({ membershipId }: { membershipId: string }) {
+  const { t, me, campaign, campaigns, notify } = useApp();
+  const [busy, setBusy] = useState(false);
+  const active = me.role === "admin" && campaign === me.video?.campaign &&
+    campaigns.some(item => item.id === campaign && item.status === "active");
+  const { data, loading, refreshSilently } = useData<{ status: string; round?: number }[]>(active
+    ? "/interviews?" + new URLSearchParams({ campaignId: campaign, membershipId })
+    : null);
+  const interview = data?.[0];
+  const round = interview?.round;
+  if (!active || loading || interview?.status !== "completed" || round === undefined) return null;
+
+  async function grant() {
+    if (!window.confirm(t(
+      "Назначить сотруднику повторное интервью? Предыдущая запись останется в архиве.",
+      "Қызметкерге қайта сұхбат тағайындау керек пе? Алдыңғы жазба мұрағатта қалады.",
+    ))) return;
+    setBusy(true);
+    try {
+      await post("/people/" + encodeURIComponent(membershipId) + "/interview-retake", {
+        campaignId: campaign, round,
+      });
+      notify(t("Повторное интервью назначено.", "Қайта сұхбат тағайындалды."));
+    } catch (error) {
+      notify((error as Error).message, "error");
+    } finally {
+      await refreshSilently();
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Button variant="secondary" busy={busy} onClick={() => void grant()}>
+      <RotateCcw size={15} />
+      {t("Назначить повторное интервью", "Қайта сұхбат тағайындау")}
+    </Button>
+  );
+}
 
 export function RetakeAction({
   data,

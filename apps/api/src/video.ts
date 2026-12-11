@@ -191,7 +191,9 @@ export async function openInterviewCamera(ctx: Context, id: string, input: unkno
     throw new ConflictException("Кампания завершена");
   media();
   const session = await db.$transaction(async (tx) => {
-    const [current] = await tx.$queryRaw<{ completedAt: Date | null; consentVersion: string | null }[]> `SELECT "completedAt", "consentVersion" FROM interview_assignments WHERE id = ${id} FOR UPDATE`;
+    const [current] = await tx.$queryRaw<{
+      completedAt: Date | null; consentVersion: string | null; round: number;
+    }[]>`SELECT "completedAt", "consentVersion", "round" FROM interview_assignments WHERE id = ${id} FOR UPDATE`;
     if (!current || current.completedAt) throw new ConflictException("Интервью завершено");
     if (await tx.videoSession.count({ where: { interviewAssignmentId: id, state: { in: openStates } } }))
       throw new ConflictException("Есть подключение к интервью. Дождитесь его закрытия и попробуйте снова");
@@ -212,6 +214,7 @@ export async function openInterviewCamera(ctx: Context, id: string, input: unkno
     return tx.videoSession.create({
       data: {
         interviewAssignmentId: id,
+        interviewRound: current.round,
         organizationId: assignment.organizationId,
         membershipId: assignment.membershipId,
         campaignId: assignment.campaignId,
@@ -357,7 +360,7 @@ async function updateFromEgress(s: VideoSession, info: EgressInfo) {
       await db.$transaction(async (tx) => {
         const result = await tx.videoSession.updateMany({ where, data });
         if (result.count) await tx.interviewAssignment.updateMany({
-          where: { id: interviewId, completedAt: null },
+          where: { id: interviewId, completedAt: null, round: s.interviewRound ?? 1 },
           data: { completedAt: end },
         });
       });
