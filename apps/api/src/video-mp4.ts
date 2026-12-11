@@ -26,7 +26,9 @@ export async function removeRecordingFiles(id: string) {
 
 const run = promisify(execFile);
 
-async function prepareBrowserInterview(session: VideoSession) {
+async function prepareBrowserInterview(session: Pick<VideoSession,
+  "id" | "interviewAssignmentId" | "interviewRound" | "interviewManifest" | "finishRequestedAt"
+>) {
   const { id, interviewAssignmentId } = session;
   if (!interviewAssignmentId) return;
   const manifest = interviewManifestSchema.parse(session.interviewManifest);
@@ -75,6 +77,13 @@ async function prepareBrowserInterview(session: VideoSession) {
 async function prepareRecording(id: string) {
   const interview = await db.videoSession.findFirst({
     where: { id, state: "processing", browserCapture: true, expiresAt: { gt: new Date() } },
+    select: {
+      id: true,
+      interviewAssignmentId: true,
+      interviewRound: true,
+      interviewManifest: true,
+      finishRequestedAt: true,
+    },
   });
   if (interview) return prepareBrowserInterview(interview);
   const workspace = recordingPath(id, ".work");
