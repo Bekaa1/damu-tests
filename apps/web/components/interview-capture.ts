@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
-import type { LocalTrack, Room } from "livekit-client";
+import type { Room } from "livekit-client";
 import {
   interviewChunkBytes, interviewMaxSegments, interviewOfflinePauseMs,
 } from "../../../packages/core/interview";
@@ -25,9 +25,10 @@ type Assignment = {
 type Access = { id: string; url: string; token: string };
 type Status = { state: string; verifiedMs: number | null };
 type Segment = {
-  tracks: LocalTrack[];
+  media: MediaStream;
   recorder: MediaRecorder;
   room?: Room;
+  stopLiveTracks?: () => void;
   broadcasting: boolean;
   number: number;
   startedAt: number;
@@ -37,12 +38,7 @@ type Segment = {
   writes: Promise<void>;
 };
 
-const release = (tracks: LocalTrack[]) => {
-  for (const track of tracks) {
-    track.detach();
-    track.stop();
-  }
-};
+const release = (media: MediaStream) => media.getTracks().forEach(track => track.stop());
 
 function request<T>(path: string, data: unknown) {
   return api<T>(path, {
@@ -96,10 +92,12 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
   function stop(segment: Segment) {
     if (segment.stop) return segment.stop;
     segment.stoppedAt = performance.now();
+    segment.stopLiveTracks?.();
     if (segment.room) void segment.room.disconnect().catch(() => {});
     segment.stop = new Promise<void>(resolve => {
       const finalize = () => {
-        release(segment.tracks);
+        if (video.current?.srcObject === segment.media) video.current.srcObject = null;
+        release(segment.media);
         void segment.writes.finally(resolve).catch(() => {});
       };
       if (segment.recorder.state === "inactive") finalize();
@@ -162,9 +160,14 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
       }
       // The live room may stop its tracks during a network failure. Keep the
       // recorder and camera preview on the original tracks until capture stops.
-      const camera = segment.tracks.find(track => track.kind === "video")!.mediaStreamTrack.clone();
-      const mic = segment.tracks.find(track => track.kind === "audio")!.mediaStreamTrack.clone();
-      const stopLiveTracks = () => { camera.stop(); mic.stop(); };
+      const camera = segment.media.getVideoTracks()[0].clone();
+      const mic = segment.media.getAudioTracks()[0].clone();
+      const stopLiveTracks = () => {
+        camera.stop();
+        mic.stop();
+        if (segment.stopLiveTracks === stopLiveTracks) segment.stopLiveTracks = undefined;
+      };
+      segment.stopLiveTracks = stopLiveTracks;
       room.once(RoomEvent.Disconnected, stopLiveTracks);
       try {
         await Promise.all([
@@ -301,7 +304,7 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
     setError("");
     const previous = state.current;
     change("connecting");
-    let tracks: LocalTrack[] = [];
+    let media: MediaStream | undefined;
     try {
       if (typeof MediaRecorder === "undefined") throw new DOMException("", "NotSupportedError");
       const current = draft.current ?? {
@@ -312,24 +315,23 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
       await store(() => saveInterviewDraft(current));
       draft.current = current;
       setHasDraft(true);
-      const { createLocalTracks } = await import("livekit-client");
-      tracks = await createLocalTracks({
-        audio: interviewAudio, video: { facingMode: "user", resolution: { width: 640, height: 360, frameRate: 15 } },
+      media = await navigator.mediaDevices.getUserMedia({
+        audio: interviewAudio,
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 15 } },
       });
-      if (!alive.current) { release(tracks); return; }
-      const camera = tracks.find(track => track.kind === "video");
-      if (!camera || !tracks.some(track => track.kind === "audio")) throw new DOMException("", "NotFoundError");
+      if (!alive.current) { release(media); return; }
+      if (!media.getVideoTracks().length || !media.getAudioTracks().length) throw new DOMException("", "NotFoundError");
       const access = await register(current.id);
-      if (!alive.current) { release(tracks); return; }
+      if (!alive.current) { release(media); return; }
       current.registered = true;
       await store(() => saveInterviewDraft(current));
-      if (!alive.current) { release(tracks); return; }
+      if (!alive.current) { release(media); return; }
       const mimeType = ["video/webm;codecs=vp8,opus", "video/mp4"].find(value => MediaRecorder.isTypeSupported(value));
-      const recorder = new MediaRecorder(new MediaStream(tracks.map(track => track.mediaStreamTrack)), {
+      const recorder = new MediaRecorder(media, {
         ...(mimeType && { mimeType }), videoBitsPerSecond: 400_000, audioBitsPerSecond: 64_000,
       });
       const segment: Segment = {
-        tracks, recorder, broadcasting: false, number: current.counts.length,
+        media, recorder, broadcasting: false, number: current.counts.length,
         baseMs: current.elapsedMs, startedAt: performance.now(), writes: Promise.resolve(),
       };
       capture.current = segment;
@@ -343,14 +345,14 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
         void stop(segment);
       };
       recorder.addEventListener("error", deviceStopped);
-      for (const track of tracks) track.mediaStreamTrack.addEventListener("ended", deviceStopped, { once: true });
+      for (const track of media.getTracks()) track.addEventListener("ended", deviceStopped, { once: true });
       recorder.start(interviewFragmentIntervalMs);
-      if (video.current) camera.attach(video.current);
+      if (video.current) video.current.srcObject = media;
       change("recording");
       updateSeconds();
       void broadcast(segment, access);
     } catch (error) {
-      release(tracks);
+      if (media) release(media);
       capture.current = null;
       const name = error instanceof Error ? error.name : "";
       change(previous === "paused" ? "paused" : assignment.status === "interrupted" ? "interrupted" : "assigned");
