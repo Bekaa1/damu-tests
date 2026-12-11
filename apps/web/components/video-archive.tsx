@@ -28,6 +28,7 @@ function Stream({
   const { t } = useApp();
   const video = useRef<HTMLVideoElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
+  const [audioReady, setAudioReady] = useState(false);
   const [status, setStatus] = useState<"connecting" | "live" | "ended" | "failed">("connecting");
   const [connection, retryConnection] = useState(0);
   const id = row.id;
@@ -56,6 +57,7 @@ function Stream({
           if (track.kind === Track.Kind.Audio && audio.current) {
             // Keep muting under the gallery's control because LiveKit's attach() unmutes audio.
             audio.current.srcObject = new MediaStream([track.mediaStreamTrack]);
+            setAudioReady(true);
           }
         })
         .on(RoomEvent.TrackUnsubscribed, (track) => {
@@ -64,7 +66,10 @@ function Stream({
             track.detach(video.current);
             setStatus("connecting");
           }
-          if (track.kind === Track.Kind.Audio && audio.current) audio.current.srcObject = null;
+          if (track.kind === Track.Kind.Audio && audio.current) {
+            audio.current.srcObject = null;
+            setAudioReady(false);
+          }
         })
         .on(RoomEvent.Disconnected, () => {
           if (!cancelled) setStatus("ended");
@@ -110,19 +115,18 @@ function Stream({
         <>
           <audio ref={audio} muted={!audible} autoPlay />
           <Button
-            variant="secondary"
-            aria-pressed={audible}
-            disabled={status !== "live"}
+            variant={audible ? "primary" : "secondary"}
+            disabled={status !== "live" || !audioReady}
             onClick={() => {
-              if (!audible && audio.current) {
-                audio.current.muted = false;
-                void audio.current.play().catch(() => {});
-              }
+              const media = audio.current;
+              if (!media?.srcObject) return;
+              media.muted = audible;
+              if (!audible) void media.play().catch(() => {});
               onToggleAudio();
             }}
           >
             {audible ? <Volume2 size={16} /> : <VolumeX size={16} />}
-            {t("Звук", "Дыбыс")}
+            {audible ? t("Выключить звук", "Дыбысты өшіру") : t("Включить звук", "Дыбысты қосу")}
           </Button>
         </>
       )}
@@ -208,13 +212,15 @@ function Recording({ row, src }: { row: Row; src: string }) {
           <span>{timeLabel(position)} / {timeLabel(duration)}</span>
           {row.kind === "interview" && (
             <Button
-              variant="secondary"
-              aria-label={t("Звук", "Дыбыс")}
-              title={t("Звук", "Дыбыс")}
-              aria-pressed={!muted}
-              onClick={() => setMuted(!muted)}
+              variant={muted ? "secondary" : "primary"}
+              disabled={!duration}
+              onClick={() => {
+                if (video.current) video.current.muted = !muted;
+                setMuted(!muted);
+              }}
             >
               {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              {muted ? t("Включить звук", "Дыбысты қосу") : t("Выключить звук", "Дыбысты өшіру")}
             </Button>
           )}
           <Button
