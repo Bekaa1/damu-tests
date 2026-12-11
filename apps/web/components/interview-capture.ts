@@ -11,6 +11,9 @@ import {
 } from "./interview-buffer";
 
 export const interviewAudio = { echoCancellation: true, noiseSuppression: true };
+// Allow each fragment to reach the archive before the next one is produced under peak load.
+const interviewFragmentIntervalMs = 6_000;
+const interviewStatusIntervalMs = 5_000;
 export type InterviewPhase = "assigned" | "connecting" | "recording" | "paused" |
   "processing" | "completed" | "interrupted";
 type Assignment = {
@@ -332,7 +335,7 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
       };
       recorder.addEventListener("error", deviceStopped);
       for (const track of tracks) track.mediaStreamTrack.addEventListener("ended", deviceStopped, { once: true });
-      recorder.start(2000);
+      recorder.start(interviewFragmentIntervalMs);
       if (video.current) camera.attach(video.current);
       change("recording");
       updateSeconds();
@@ -413,7 +416,7 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
       if (!navigator.onLine) lost();
       pauseIfExpired();
       updateSeconds();
-      if (Date.now() - lastCheck.current >= 3000) {
+      if (Date.now() - lastCheck.current >= interviewStatusIntervalMs) {
         lastCheck.current = Date.now();
         if (draft.current?.registered) void syncStatus();
         else if (navigator.onLine) backOnline();
