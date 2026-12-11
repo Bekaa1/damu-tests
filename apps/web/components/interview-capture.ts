@@ -150,7 +150,7 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
         segment.room?.state === "reconnecting" || !navigator.onLine) return;
     segment.broadcasting = true;
     try {
-      const { Room, Track } = await import("livekit-client");
+      const { Room, RoomEvent, Track } = await import("livekit-client");
       const session = access ?? await register(draft.current!.id);
       if (segment.stoppedAt) return;
       const room = new Room({ disconnectOnPageLeave: false });
@@ -160,15 +160,24 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
         await room.disconnect();
         return;
       }
-      const camera = segment.tracks.find(track => track.kind === "video")!;
-      const mic = segment.tracks.find(track => track.kind === "audio")!;
-      await Promise.all([
-        room.localParticipant.publishTrack(camera, {
-          source: Track.Source.Camera, videoCodec: "vp8", simulcast: false,
-          videoEncoding: { maxBitrate: 400000, maxFramerate: 15 },
-        }),
-        room.localParticipant.publishTrack(mic, { source: Track.Source.Microphone }),
-      ]);
+      // The live room may stop its tracks during a network failure. Keep the
+      // recorder and camera preview on the original tracks until capture stops.
+      const camera = segment.tracks.find(track => track.kind === "video")!.mediaStreamTrack.clone();
+      const mic = segment.tracks.find(track => track.kind === "audio")!.mediaStreamTrack.clone();
+      const stopLiveTracks = () => { camera.stop(); mic.stop(); };
+      room.once(RoomEvent.Disconnected, stopLiveTracks);
+      try {
+        await Promise.all([
+          room.localParticipant.publishTrack(camera, {
+            source: Track.Source.Camera, videoCodec: "vp8", simulcast: false,
+            videoEncoding: { maxBitrate: 400000, maxFramerate: 15 },
+          }),
+          room.localParticipant.publishTrack(mic, { source: Track.Source.Microphone }),
+        ]);
+      } catch (error) {
+        stopLiveTracks();
+        throw error;
+      }
     } catch {
       if (segment.room) await segment.room.disconnect().catch(() => {});
     } finally {
