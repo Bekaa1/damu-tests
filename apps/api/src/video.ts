@@ -21,7 +21,7 @@ import {
 import type { VideoSession } from "@prisma/client";
 import { stat } from "node:fs/promises";
 import { recordingPath, removeRecordingFiles } from "./video-mp4";
-import { hasInterviewParts, interviewManifestSchema, readInterviewPart, writeInterviewPart } from "./interview-files";
+import { hasInterviewParts, interviewManifestSchema, readInterviewPart, stageInterviewPart } from "./interview-files";
 import { z } from "zod";
 import type { Context } from "./access";
 import { db, audit, json } from "./db";
@@ -315,24 +315,39 @@ export async function uploadInterviewPart(ctx: Context, id: string, query: unkno
   const { session, assignment } = await ownedInterviewDraft(ctx, id);
   if (assignment.campaign.status !== "active" || session.interviewRound !== assignment.round)
     throw new ConflictException("Интервью недоступно для записи");
-  return db.$transaction(async tx => {
-    const [current] = await tx.$queryRaw<{
-      state: string; interviewBufferedBytes: number; interviewAssignmentId: string | null;
-    }[]>`SELECT state, "interviewBufferedBytes", "interviewAssignmentId" FROM video_sessions WHERE id = ${id} FOR UPDATE`;
-    if (!current?.interviewAssignmentId || current.state !== "recording")
-      throw new ConflictException("Приём фрагментов завершён");
-    const workspace = recordingPath(id, ".work");
-    const existing = await readInterviewPart(workspace, segment, index);
-    if (existing) {
-      if (!bytes.equals(existing)) throw new ConflictException("Содержимое фрагмента изменилось");
-      return { saved: true };
-    }
-    if (current.interviewBufferedBytes + bytes.length > interviewMaxBufferedBytes)
-      throw new BadRequestException("Превышен объём записи интервью");
-    await writeInterviewPart(workspace, segment, index, bytes);
-    await tx.videoSession.update({ where: { id }, data: { interviewBufferedBytes: { increment: bytes.length } } });
+  const workspace = recordingPath(id, ".work");
+  const original = await readInterviewPart(workspace, segment, index);
+  if (original) {
+    if (!bytes.equals(original)) throw new ConflictException("Содержимое фрагмента изменилось");
     return { saved: true };
-  });
+  }
+  if (session.state !== "recording") throw new ConflictException("Приём фрагментов завершён");
+  if (session.interviewBufferedBytes + bytes.length > interviewMaxBufferedBytes)
+    throw new BadRequestException("Превышен объём записи интервью");
+  // Write the whole fragment before acquiring a database connection. Only
+  // the atomic rename and session check need to share the row lock.
+  const staged = await stageInterviewPart(workspace, segment, index, bytes);
+  try {
+    return await db.$transaction(async tx => {
+      const [current] = await tx.$queryRaw<{
+        state: string; interviewBufferedBytes: number; interviewAssignmentId: string | null;
+      }[]>`SELECT state, "interviewBufferedBytes", "interviewAssignmentId" FROM video_sessions WHERE id = ${id} FOR UPDATE`;
+      if (!current?.interviewAssignmentId || current.state !== "recording")
+        throw new ConflictException("Приём фрагментов завершён");
+      const existing = await readInterviewPart(workspace, segment, index);
+      if (existing) {
+        if (!bytes.equals(existing)) throw new ConflictException("Содержимое фрагмента изменилось");
+        return { saved: true };
+      }
+      if (current.interviewBufferedBytes + bytes.length > interviewMaxBufferedBytes)
+        throw new BadRequestException("Превышен объём записи интервью");
+      await tx.videoSession.update({ where: { id }, data: { interviewBufferedBytes: { increment: bytes.length } } });
+      await staged.publish();
+      return { saved: true };
+    }, { maxWait: 10_000, timeout: 12_000 });
+  } finally {
+    await staged.discard().catch(() => {});
+  }
 }
 
 export async function finishInterviewDraft(ctx: Context, id: string, input: unknown) {
