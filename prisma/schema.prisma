@@ -314,6 +314,11 @@ model VideoSession {
   interviewAssignmentId String?
   interviewAssignment InterviewAssignment? @relation(fields:[interviewAssignmentId],references:[id],onDelete:SetNull)
   interviewRound Int?
+  browserCapture Boolean @default(false)
+  interviewLiveAt DateTime?
+  interviewManifest Json?
+  interviewBufferedBytes Int @default(0)
+  interviewVerifiedMs Int?
   recordingStartedAt DateTime?
   finishRequestedAt DateTime?
   id String @id @default(uuid())

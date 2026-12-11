@@ -29,6 +29,8 @@ function interviewStatus(
       return "connecting";
     case "recording":
       return "recording";
+    case "processing":
+      return "processing";
     case "closing":
       return record.finishRequestedAt ? "processing" : "interrupted";
     default:

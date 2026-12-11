@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
@@ -20,6 +21,7 @@ import {
 import type { VideoSession } from "@prisma/client";
 import { stat } from "node:fs/promises";
 import { recordingPath, removeRecordingFiles } from "./video-mp4";
+import { hasInterviewParts, interviewManifestSchema, readInterviewPart, writeInterviewPart } from "./interview-files";
 import { z } from "zod";
 import type { Context } from "./access";
 import { db, audit, json } from "./db";
@@ -27,7 +29,11 @@ import { ownInterview } from "./interviews";
 import {
   interviewConsentText,
   interviewConsentVersion,
+  interviewChunkBytes,
   interviewDurationIsEnough,
+  interviewMaxBufferedBytes,
+  interviewMaxChunks,
+  interviewMaxSegments,
   interviewRemainingSeconds,
   interviewTitle,
   openVideoStates as openStates,
@@ -181,10 +187,11 @@ export async function openCamera(ctx: Context, attemptId: string) {
 }
 
 export async function openInterviewCamera(ctx: Context, id: string, input: unknown) {
-  const { locale } = z.object({
+  const { locale, browserDraft } = z.object({
     accepted: z.literal(true),
     version: z.literal(interviewConsentVersion),
     locale: z.enum(["ru", "kk"]),
+    browserDraft: z.uuid().optional(),
   }).parse(input);
   const assignment = await ownInterview(ctx, id);
   if (assignment.campaign.status !== "active")
@@ -195,7 +202,19 @@ export async function openInterviewCamera(ctx: Context, id: string, input: unkno
       completedAt: Date | null; consentVersion: string | null; round: number;
     }[]>`SELECT "completedAt", "consentVersion", "round" FROM interview_assignments WHERE id = ${id} FOR UPDATE`;
     if (!current || current.completedAt) throw new ConflictException("Интервью завершено");
-    if (await tx.videoSession.count({ where: { interviewAssignmentId: id, state: { in: openStates } } }))
+    if (browserDraft) {
+      const draft = await tx.videoSession.findFirst({
+        where: { id: browserDraft, interviewAssignmentId: id, interviewRound: current.round, browserCapture: true },
+      });
+      if (draft) {
+        if (draft.state !== "recording" || !draft.expiresAt || draft.expiresAt <= new Date())
+          throw new ConflictException("Запись уже закрыта");
+        return draft;
+      }
+    }
+    if (await tx.videoSession.count({
+      where: { interviewAssignmentId: id, state: { in: [...openStates, "processing", "conversion_failed"] } },
+    }))
       throw new ConflictException("Есть подключение к интервью. Дождитесь его закрытия и попробуйте снова");
     if (current.consentVersion !== interviewConsentVersion) {
       const at = new Date();
@@ -218,9 +237,18 @@ export async function openInterviewCamera(ctx: Context, id: string, input: unkno
         organizationId: assignment.organizationId,
         membershipId: assignment.membershipId,
         campaignId: assignment.campaignId,
+        ...(browserDraft && {
+          id: browserDraft, browserCapture: true, state: "recording",
+          recordingStartedAt: new Date(), expiresAt: videoExpiry(new Date()),
+        }),
       },
     });
   });
+  if (session.browserCapture) {
+    await media().rooms.createRoom({ name: roomName(session.id), emptyTimeout: 120, departureTimeout: 30 })
+      .catch(() => {});
+    return credential(session, "camera", true);
+  }
   return openVideoRoom(session);
 }
 
@@ -253,6 +281,88 @@ async function owned(ctx: Context, id: string) {
   if (ctx.role !== "employee" || !ctx.org || !ctx.member || !s)
     throw new NotFoundException();
   return s;
+}
+
+async function ownedInterviewDraft(ctx: Context, id: string) {
+  const session = await owned(ctx, id);
+  if (!session.browserCapture || !session.interviewAssignmentId || !session.expiresAt || session.expiresAt <= new Date())
+    throw new NotFoundException("Запись интервью недоступна");
+  const assignment = await ownInterview(ctx, session.interviewAssignmentId);
+  return { session, assignment };
+}
+
+export async function interviewDraftStatus(ctx: Context, id: string, input: unknown) {
+  const { live } = z.object({ live: z.boolean().default(false) }).parse(input);
+  const { session, assignment } = await ownedInterviewDraft(ctx, id);
+  if (session.state === "recording") {
+    const now = new Date();
+    await db.videoSession.updateMany({
+      where: { id, state: "recording" },
+      data: { interviewLiveAt: live && assignment.campaign.status === "active" ? now : null },
+    });
+  }
+  return { state: session.state, verifiedMs: session.interviewVerifiedMs };
+}
+
+export async function uploadInterviewPart(ctx: Context, id: string, query: unknown, bytes: unknown) {
+  const { segment, index } = z.object({
+    segment: z.string().regex(/^\d{1,5}$/).transform(Number).pipe(z.number().int().min(0).max(interviewMaxSegments - 1)),
+    index: z.string().regex(/^\d{1,5}$/).transform(Number).pipe(z.number().int().min(0).max(interviewMaxChunks - 1)),
+  }).parse(query);
+  if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > interviewChunkBytes)
+    throw new BadRequestException("Недопустимый размер фрагмента записи");
+
+  const { session, assignment } = await ownedInterviewDraft(ctx, id);
+  if (assignment.campaign.status !== "active" || session.interviewRound !== assignment.round)
+    throw new ConflictException("Интервью недоступно для записи");
+  return db.$transaction(async tx => {
+    const [current] = await tx.$queryRaw<{
+      state: string; interviewBufferedBytes: number; interviewAssignmentId: string | null;
+    }[]>`SELECT state, "interviewBufferedBytes", "interviewAssignmentId" FROM video_sessions WHERE id = ${id} FOR UPDATE`;
+    if (!current?.interviewAssignmentId || current.state !== "recording")
+      throw new ConflictException("Приём фрагментов завершён");
+    const workspace = recordingPath(id, ".work");
+    const existing = await readInterviewPart(workspace, segment, index);
+    if (existing) {
+      if (!bytes.equals(existing)) throw new ConflictException("Содержимое фрагмента изменилось");
+      return { saved: true };
+    }
+    if (current.interviewBufferedBytes + bytes.length > interviewMaxBufferedBytes)
+      throw new BadRequestException("Превышен объём записи интервью");
+    await writeInterviewPart(workspace, segment, index, bytes);
+    await tx.videoSession.update({ where: { id }, data: { interviewBufferedBytes: { increment: bytes.length } } });
+    return { saved: true };
+  });
+}
+
+export async function finishInterviewDraft(ctx: Context, id: string, input: unknown) {
+  const { segments } = z.object({ segments: interviewManifestSchema }).parse(input);
+  const { session, assignment } = await ownedInterviewDraft(ctx, id);
+  if (session.state === "ready" || session.state === "processing") return { finishing: true };
+  if (assignment.campaign.status !== "active" || session.interviewRound !== assignment.round)
+    throw new ConflictException("Интервью недоступно для записи");
+  return db.$transaction(async tx => {
+    const [current] = await tx.$queryRaw<{ state: string; interviewAssignmentId: string | null }[]>`
+      SELECT state, "interviewAssignmentId" FROM video_sessions WHERE id = ${id} FOR UPDATE
+    `;
+    if (current?.state === "processing" || current?.state === "ready") return { finishing: true };
+    if (!current?.interviewAssignmentId || current.state !== "recording")
+      throw new ConflictException("Приём фрагментов завершён");
+    if (!(await hasInterviewParts(recordingPath(id, ".work"), segments)))
+      throw new ConflictException("Запись ещё загружается. Дождитесь отправки всех фрагментов.");
+    const end = new Date();
+    await tx.videoSession.update({
+      where: { id },
+      data: {
+        state: "processing", interviewLiveAt: null, interviewManifest: segments,
+        finishRequestedAt: end, endedAt: end, expiresAt: videoExpiry(end),
+      },
+    });
+    return { finishing: true };
+  }).then(async result => {
+    await closeRoom(session).catch(() => {});
+    return result;
+  });
 }
 async function participantTracks(s: VideoSession) {
   const p = await media()
@@ -379,6 +489,7 @@ async function findJob(s: VideoSession) {
 }
 export async function checkCamera(ctx: Context, id: string) {
   let s = await owned(ctx, id);
+  if (s.browserCapture) throw new ConflictException("Обновите страницу интервью");
   const interviewId = s.interviewAssignmentId;
   if (!openStates.includes(s.state) || s.state === "closing") {
     if (interviewId) return interviewRecordingStatus(s);
@@ -453,6 +564,7 @@ export async function checkCamera(ctx: Context, id: string) {
 
 export async function finishInterview(ctx: Context, id: string) {
   const s = await owned(ctx, id);
+  if (s.browserCapture) throw new ConflictException("Дождитесь загрузки фрагментов интервью");
   if (!s.interviewAssignmentId) throw new NotFoundException();
   const assignment = await ownInterview(ctx, s.interviewAssignmentId);
   if (assignment.completedAt || s.finishRequestedAt) return { finishing: true };
@@ -484,6 +596,14 @@ export async function finishInterview(ctx: Context, id: string) {
 export async function abandonInterview(ctx: Context, id: string) {
   const s = await owned(ctx, id);
   if (!s.interviewAssignmentId) throw new NotFoundException();
+  if (s.browserCapture) {
+    const result = await db.videoSession.updateMany({
+      where: { id, state: { in: ["recording", "conversion_failed"] } },
+      data: { state: "failed", interviewLiveAt: null, endedAt: new Date(), expiresAt: new Date() },
+    });
+    if (result.count) await closeRoom(s).catch(() => {});
+    return { closed: true };
+  }
   const updated = await db.videoSession.updateMany({
     where: { id, state: { in: ["connecting", "starting", "recording"] }, finishRequestedAt: null },
     data: { state: "closing" },
@@ -535,7 +655,10 @@ export async function adminSessions(ctx: Context, campaignId: string) {
       AND: [
         { OR: [{ attemptId: { not: null } }, { interviewAssignmentId: { not: null } }] },
         { OR: [
-          { state: "recording" },
+          { state: "recording", OR: [
+            { browserCapture: false },
+            { interviewLiveAt: { gt: new Date(Date.now() - 15_000) } },
+          ] },
           {
             state: { in: ["processing", "ready", "conversion_failed"] },
             expiresAt: { gt: new Date() },
@@ -616,7 +739,7 @@ export async function retryVideoConversion(ctx: Context, id: string) {
     where: {
       id,
       state: "conversion_failed",
-      attemptId: { not: null },
+      OR: [{ attemptId: { not: null } }, { browserCapture: true }],
       expiresAt: { gt: new Date() },
     },
     data: { state: "processing" },
@@ -686,6 +809,16 @@ export async function reconcileVideos() {
               s.interviewAssignment.campaign.status === "active" &&
               s.interviewAssignment.membership.status === "active"
             : s.attempt?.status === "in_progress" && (!s.attempt.expiresAt || s.attempt.expiresAt > now);
+          if (s.browserCapture) {
+            if (!active || (s.expiresAt && s.expiresAt <= now)) {
+              await closeRoom(s);
+              await db.videoSession.updateMany({
+                where: { id: s.id, state: s.state },
+                data: { state: "failed", endedAt: now, expiresAt: s.expiresAt ?? videoExpiry(now) },
+              });
+            }
+            return;
+          }
           if (s.state === "closing" || !active || (stale && ["starting", "connecting"].includes(s.state)))
             await closeRoom(s);
           if (s.state === "connecting" && !stale && active) return;

@@ -19,10 +19,13 @@ import {
   checkCamera,
   closeCamera,
   finishInterview,
+  finishInterviewDraft,
+  interviewDraftStatus,
   openCamera,
   openInterviewCamera,
   recordingFile,
   retryVideoConversion,
+  uploadInterviewPart,
   watch,
 } from "./video";
 
@@ -57,6 +60,21 @@ export class VideoController {
   }
   @Post("video/:id/finish-interview") finishInterview(@Req() r: AuthRequest, @Param("id") id: string) {
     return finishInterview(r.ctx, id);
+  }
+  @Post("video/:id/interview-buffer/status") draftStatus(
+    @Req() r: AuthRequest, @Param("id") id: string, @Body() body: unknown,
+  ) {
+    return interviewDraftStatus(r.ctx, id, body);
+  }
+  @Post("video/:id/interview-buffer/chunks") draftChunk(
+    @Req() r: AuthRequest, @Param("id") id: string, @Query() query: unknown, @Body() body: unknown,
+  ) {
+    return uploadInterviewPart(r.ctx, id, query, body);
+  }
+  @Post("video/:id/interview-buffer/finish") finishDraft(
+    @Req() r: AuthRequest, @Param("id") id: string, @Body() body: unknown,
+  ) {
+    return finishInterviewDraft(r.ctx, id, body);
   }
   @Post("video/:id/abandon-interview") abandonInterview(@Req() r: AuthRequest, @Param("id") id: string) {
     return abandonInterview(r.ctx, id);

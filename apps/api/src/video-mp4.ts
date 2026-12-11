@@ -4,8 +4,11 @@ import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Queue, Worker } from "bullmq";
+import { Prisma, type VideoSession } from "@prisma/client";
 import { z } from "zod";
 import { db } from "./db";
+import { interviewMinimumSeconds } from "../../../packages/core/interview";
+import { encodeBrowserInterview, interviewManifestSchema, interviewMediaDuration, interviewPartsPath } from "./interview-files";
 
 export const recordingPath = (id: string, suffix: ".webm" | ".mp4" | ".work") =>
   resolve(
@@ -22,7 +25,58 @@ export async function removeRecordingFiles(id: string) {
 }
 
 const run = promisify(execFile);
+
+async function prepareBrowserInterview(session: VideoSession) {
+  const { id, interviewAssignmentId } = session;
+  if (!interviewAssignmentId) return;
+  const manifest = interviewManifestSchema.parse(session.interviewManifest);
+  const workspace = recordingPath(id, ".work");
+  const final = recordingPath(id, ".mp4");
+  const temporary = join(workspace, randomUUID() + ".mp4");
+  const eligible = {
+    id, state: "processing", browserCapture: true, interviewAssignmentId,
+    finishRequestedAt: session.finishRequestedAt,
+  };
+  try {
+    const published = !!(await stat(final).catch(() => null))?.size;
+    const duration = published
+      ? await interviewMediaDuration(final)
+      : await encodeBrowserInterview(workspace, manifest, temporary);
+    if (duration < interviewMinimumSeconds * 1000) {
+      await db.videoSession.updateMany({
+        where: eligible,
+        data: {
+          state: "recording", interviewVerifiedMs: duration, interviewManifest: Prisma.DbNull,
+          finishRequestedAt: null, endedAt: null,
+        },
+      });
+      return;
+    }
+    const saved = await db.$transaction(async tx => {
+      const claimed = await tx.videoSession.updateMany({
+        where: eligible,
+        data: { state: "ready", interviewVerifiedMs: duration, interviewManifest: Prisma.DbNull },
+      });
+      if (!claimed.count) return false;
+      if (!published) await rename(temporary, final);
+      const completed = await tx.interviewAssignment.updateMany({
+        where: { id: interviewAssignmentId, round: session.interviewRound ?? 1, completedAt: null },
+        data: { completedAt: new Date() },
+      });
+      if (!completed.count) throw new Error("Interview assignment is no longer current");
+      return true;
+    });
+    if (saved) await rm(interviewPartsPath(workspace), { recursive: true, force: true }).catch(() => {});
+  } finally {
+    await rm(temporary, { force: true }).catch(() => {});
+  }
+}
+
 async function prepareRecording(id: string) {
+  const interview = await db.videoSession.findFirst({
+    where: { id, state: "processing", browserCapture: true, expiresAt: { gt: new Date() } },
+  });
+  if (interview) return prepareBrowserInterview(interview);
   const workspace = recordingPath(id, ".work");
   const final = recordingPath(id, ".mp4");
   const temporary = join(workspace, randomUUID() + ".mp4");
@@ -159,7 +213,7 @@ export function startVideoConversion() {
       const pending = await db.videoSession.findMany({
         where: {
           state: "processing",
-          attemptId: { not: null },
+          OR: [{ attemptId: { not: null } }, { browserCapture: true, interviewAssignmentId: { not: null } }],
           expiresAt: { gt: new Date() },
         },
         orderBy: { endedAt: "asc" },

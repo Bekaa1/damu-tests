@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowLeft, Mic, Video } from "lucide-react";
-import type { LocalTrack, Room } from "livekit-client";
 import { interviewConsentText, interviewTitle } from "../../../packages/core/interview";
-import { api, Badge, Button, isNetworkErrorMessage, LoadState, PageTitle, Panel, post, useApp, useData } from "./ui";
+import { Badge, Button, LoadState, PageTitle, Panel, useApp, useData } from "./ui";
+import { interviewAudio, useInterviewCapture } from "./interview-capture";
 
 type Language = "ru" | "kk";
 type InterviewStatus = "assigned" | "connecting" | "recording" | "processing" | "completed" | "interrupted";
@@ -17,19 +17,6 @@ type Details = Assignment & {
   minimumSeconds: number;
 };
 type ExitGuard = RefObject<(() => boolean) | null>;
-type Access = { id: string; url: string; token: string };
-type RecordingStatus = { state: string; remainingSeconds: number; finishRequested: boolean };
-type Capture = {
-  id?: string;
-  tracks?: LocalTrack[];
-  room?: Room;
-  timer?: ReturnType<typeof setTimeout>;
-  stopped: boolean;
-  finishing: boolean;
-};
-
-const interviewAudio = { echoCancellation: true, noiseSuppression: true };
-
 type MicrophoneState =
   | { status: "idle" | "opening" | "denied" | "unavailable" }
   | { status: "listening"; level: number; heard: boolean };
@@ -116,23 +103,6 @@ function useMicrophoneCheck() {
   return { state, start, stop };
 }
 
-function disconnect(capture: Capture) {
-  capture.stopped = true;
-  clearTimeout(capture.timer);
-  for (const track of capture.tracks ?? []) {
-    track.detach();
-    track.stop();
-  }
-  if (capture.room) void capture.room.disconnect().catch(() => {});
-}
-
-function abandon(capture: Capture) {
-  disconnect(capture);
-  if (capture.id && !capture.finishing) void api("/video/" + capture.id + "/abandon-interview", {
-    method: "POST", keepalive: true, body: "{}",
-  }).catch(() => {});
-}
-
 export function InterviewInvitation() {
   const { campaign, me, t, loc } = useApp();
   const { data, refreshSilently } = useData<Assignment | null>(
@@ -195,226 +165,50 @@ export function InterviewPage({ id, exitGuard }: { id: string; exitGuard: ExitGu
 
 function InterviewWorkspace({ assignment, exitGuard }: { assignment: Details; exitGuard: ExitGuard }) {
   const { locale, t } = useApp();
-  const [phase, setPhase] = useState(assignment.status);
   const [consent, setConsent] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [seconds, setSeconds] = useState(assignment.minimumSeconds);
-  const [error, setError] = useState("");
   const microphoneCheck = useMicrophoneCheck();
-  const current = useRef<Capture | null>(null);
   const preview = useRef<HTMLVideoElement>(null);
   const questions = useRef<HTMLElement>(null);
+  const {
+    phase, seconds, error, loaded, busy, offline, hasDraft, failed, locked, capture, start, finish, leave, discard,
+  } = useInterviewCapture(assignment, preview);
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
 
   useEffect(() => {
-    if (phase === "recording" && current.current) questions.current?.scrollIntoView({ block: "start" });
-  }, [phase]);
+    if (phase === "recording" && capture.current) questions.current?.scrollIntoView({ block: "start" });
+  }, [capture, phase]);
 
   useEffect(() => {
-    if (phase !== "recording" || !current.current) return;
-    const activeCapture = () => {
-      const capture = current.current;
-      return capture && !capture.stopped && !capture.finishing ? capture : null;
-    };
+    if (phase !== "recording" || !capture.current) return;
     const confirmExit = () => {
-      const capture = activeCapture();
-      if (!capture) return true;
-
-      const warning = locale === "kk"
-        ? "Жазба жүріп жатыр. Сұхбаттан шығасыз ба?"
-        : "Идёт запись. Выйти из интервью?";
+      if (!capture.current || capture.current.stoppedAt) return true;
+      const warning = locale === "kk" ? "Жазба жүріп жатыр. Сұхбаттан шығасыз ба?" : "Идёт запись. Выйти из интервью?";
       const consequence = locale === "kk"
-        ? "Жазба үзіледі. Сұхбатты қайта бастау қажет болады. Шығуды растайсыз ба?"
-        : "Запись прервётся. Интервью придётся начать заново. Подтвердить выход?";
+        ? "Жазба кідіртіледі. Осы браузерде кейін жалғастыра аласыз. Шығуды растайсыз ба?"
+        : "Запись встанет на паузу. Продолжить можно будет в этом браузере. Подтвердить выход?";
       if (!window.confirm(warning) || !window.confirm(consequence)) return false;
-
-      abandon(capture);
-      current.current = null;
-      setPhase("interrupted");
+      leaveRef.current();
       return true;
     };
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!activeCapture()) return;
+      if (!capture.current || capture.current.stoppedAt) return;
       event.preventDefault();
       event.returnValue = true;
     };
-
     exitGuard.current = confirmExit;
     window.addEventListener("beforeunload", beforeUnload);
     return () => {
       if (exitGuard.current === confirmExit) exitGuard.current = null;
       window.removeEventListener("beforeunload", beforeUnload);
     };
-  }, [exitGuard, locale, phase]);
-
-  useEffect(() => {
-    function onHide() {
-      const capture = current.current;
-      if (capture) abandon(capture);
-    }
-    function onShow(event: PageTransitionEvent) {
-      if (event.persisted && current.current?.stopped) {
-        current.current = null;
-        setPhase("interrupted");
-      }
-    }
-    window.addEventListener("pagehide", onHide);
-    window.addEventListener("pageshow", onShow);
-    return () => {
-      window.removeEventListener("pagehide", onHide);
-      window.removeEventListener("pageshow", onShow);
-      onHide();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (current.current || !["connecting", "recording", "processing"].includes(phase)) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      try {
-        const data = await api<Details>("/interviews/" + assignment.id);
-        if (!stopped) setPhase(data.status);
-      } catch {
-        // The current server-confirmed state is retained during transient failures.
-      } finally {
-        if (!stopped) timer = setTimeout(refresh, 3000);
-      }
-    }
-    void refresh();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [assignment.id, phase]);
-
-  function fail(capture: Capture, reason: unknown) {
-    if (capture.stopped || capture.finishing) return;
-    abandon(capture);
-    current.current = null;
-    setPhase("interrupted");
-    const name = reason instanceof Error ? reason.name : "";
-    const message = reason instanceof Error ? reason.message : "";
-    setError(name === "NotAllowedError"
-      ? t("Разрешите доступ к камере и микрофону в настройках браузера.", "Браузерде камера мен микрофонға рұқсат беріңіз.")
-      : name === "NotFoundError" || name === "NotReadableError"
-        ? t("Проверьте подключение камеры и микрофона и закройте приложения, которые их используют.", "Камера мен микрофонды тексеріп, оларды пайдаланатын өзге қолданбаларды жабыңыз.")
-        : !navigator.onLine || isNetworkErrorMessage(message)
-          ? t("Связь прервалась. Проверьте интернет и начните запись заново.", "Байланыс үзілді. Интернетті тексеріп, жазбаны қайта бастаңыз.")
-          : message || t("Запись прервана. Начните интервью заново.", "Жазба үзілді. Сұхбатты қайта бастаңыз."));
-  }
-
-  async function start() {
-    if (!consent || current.current) return;
-    microphoneCheck.stop();
-    const capture: Capture = { stopped: false, finishing: false };
-    current.current = capture;
-    setError("");
-    setPhase("connecting");
-    setSeconds(assignment.minimumSeconds);
-    try {
-      const { createLocalTracks, Room, RoomEvent, Track } = await import("livekit-client");
-      if (capture.stopped) return;
-      capture.tracks = await createLocalTracks({
-        audio: interviewAudio,
-        video: { facingMode: "user", resolution: { width: 640, height: 360, frameRate: 15 } },
-      });
-      if (capture.stopped) {
-        disconnect(capture);
-        return;
-      }
-      const camera = capture.tracks.find(track => track.kind === Track.Kind.Video);
-      const mic = capture.tracks.find(track => track.kind === Track.Kind.Audio);
-      if (!camera || !mic) throw new DOMException("", "NotFoundError");
-      if (preview.current) camera.attach(preview.current);
-      const access = await post<Access>("/interviews/" + assignment.id + "/camera", {
-        accepted: true, version: assignment.consentVersion, locale,
-      });
-      capture.id = access.id;
-      if (capture.stopped) {
-        abandon(capture);
-        return;
-      }
-      // beforeunload can be cancelled. Stop capture on pagehide instead.
-      const room = new Room({ disconnectOnPageLeave: false });
-      capture.room = room;
-      const lost = () => fail(capture, null);
-      room.on(RoomEvent.Disconnected, lost).on(RoomEvent.Reconnecting, lost);
-      for (const track of capture.tracks)
-        track.mediaStreamTrack.addEventListener("ended", lost, { once: true });
-      await room.connect(access.url, access.token);
-      if (capture.stopped) {
-        disconnect(capture);
-        return;
-      }
-      await Promise.all([
-        room.localParticipant.publishTrack(camera, {
-          source: Track.Source.Camera, videoCodec: "vp8", simulcast: false,
-          videoEncoding: { maxBitrate: 400000, maxFramerate: 15 },
-        }),
-        room.localParticipant.publishTrack(mic, { source: Track.Source.Microphone }),
-      ]);
-      const pendingUntil = Date.now() + 90_000;
-      async function monitor() {
-        if (capture.stopped) return;
-        try {
-          if (!capture.finishing) {
-            const status = await post<RecordingStatus>("/video/" + access.id + "/check");
-            if (capture.stopped) return;
-            if (capture.finishing) {
-              capture.timer = setTimeout(monitor, 1000);
-              return;
-            }
-            if (status.finishRequested) {
-              disconnect(capture);
-              current.current = null;
-              setPhase("processing");
-              return;
-            }
-            if (status.state === "recording") {
-              setSeconds(status.remainingSeconds);
-              setPhase("recording");
-            } else if (!["connecting", "starting"].includes(status.state) || Date.now() > pendingUntil) {
-              fail(capture, new Error(t("Запись не подтверждена. Начните интервью заново.", "Жазба расталмады. Сұхбатты қайта бастаңыз.")));
-              return;
-            }
-            capture.timer = setTimeout(monitor, status.state === "recording" ? 3000 : 1000);
-            return;
-          }
-          capture.timer = setTimeout(monitor, 1000);
-        } catch (e) {
-          fail(capture, e);
-        }
-      }
-      void monitor();
-    } catch (e) {
-      fail(capture, e);
-    }
-  }
-
-  async function finish() {
-    const capture = current.current;
-    if (!capture?.id || capture.finishing || seconds > 0) return;
-    capture.finishing = true;
-    setBusy(true);
-    setError("");
-    try {
-      await post("/video/" + capture.id + "/finish-interview");
-      disconnect(capture);
-      current.current = null;
-      setPhase("processing");
-    } catch (e) {
-      capture.finishing = false;
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
+  }, [capture, exitGuard, locale, phase]);
 
   if (phase === "completed")
     return <Panel title={t("Интервью завершено", "Сұхбат аяқталды")}><p className="panel-body">{t("Запись сохранена.", "Жазба сақталды.")}</p></Panel>;
 
-  const canStart = assignment.active && (phase === "assigned" || phase === "interrupted");
-  const ownCapture = !!current.current;
+  const canStart = assignment.active && loaded && !failed && (phase === "assigned" || phase === "interrupted" || phase === "paused");
+  const ownCapture = phase === "recording" && !!capture.current;
   const time = String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
   return (
     <div className={"interview-layout" + (phase === "recording" && ownCapture ? " is-recording" : "")}>
@@ -434,7 +228,7 @@ function InterviewWorkspace({ assignment, exitGuard }: { assignment: Details; ex
         <Panel title={t("Запись интервью", "Сұхбат жазбасы")}>
           <div className="panel-body stack">
             <video ref={preview} className="interview-preview" hidden={!ownCapture} muted autoPlay playsInline />
-            {phase === "connecting" && ownCapture && <p role="status">{t("Подключаем камеру и микрофон…", "Камера мен микрофон қосылуда…")}</p>}
+            {phase === "connecting" && loaded && <p role="status">{t("Подключаем камеру и микрофон…", "Камера мен микрофон қосылуда…")}</p>}
             {phase === "recording" && ownCapture && (
               <>
                 <Badge status="in_progress">{t("Идёт запись", "Жазба жүріп жатыр")}</Badge>
@@ -446,12 +240,31 @@ function InterviewWorkspace({ assignment, exitGuard }: { assignment: Details; ex
                 </Button>
               </>
             )}
-            {!ownCapture && (phase === "recording" || phase === "connecting") && (
+            {(locked || (!ownCapture && phase === "recording") || (!loaded && phase === "connecting")) && (
               <p role="status">{t("Интервью уже открыто. Продолжите в той же вкладке или дождитесь закрытия записи.", "Сұхбат ашық. Сол қойындыда жалғастырыңыз немесе жазба жабылғанша күтіңіз.")}</p>
             )}
             {phase === "processing" && <p role="status">{t("Сохраняем запись и проверяем её длительность…", "Жазба сақталып, ұзақтығы тексерілуде…")}</p>}
             {phase === "interrupted" && !error && (
               <p role="status">{t("Интервью не завершено. Для зачёта начните новую запись и запишите не менее 30 минут.", "Сұхбат аяқталмады. Жаңа жазба бастап, кемінде 30 минут жазыңыз.")}</p>
+            )}
+            {offline && phase !== "paused" && (
+              <p className="notice error" role="status">
+                {t("Нет связи. Подключите интернет и не закрывайте вкладку.", "Байланыс жоқ. Интернетке қосылыңыз және қойындыны жаппаңыз.")}
+                {ownCapture && " " + t("Видео и звук сохраняются в браузере.", "Бейне мен дыбыс браузерде сақталып жатыр.")}
+              </p>
+            )}
+            {phase === "paused" && (
+              <p role="status">
+                {offline
+                  ? t("Запись и таймер на паузе. Подключите интернет, чтобы продолжить.", "Жазба мен таймер кідіртілген. Жалғастыру үшін интернетке қосылыңыз.")
+                  : t("Запись на паузе. Нажмите «Продолжить интервью», когда будете готовы.", "Жазба кідіртілген. Дайын болғанда «Сұхбатты жалғастыру» түймесін басыңыз.")}
+                {" "}<strong>{time}</strong>
+              </p>
+            )}
+            {failed && hasDraft && (
+              <Button variant="secondary" busy={busy} disabled={offline} onClick={() => void discard()}>
+                {t("Начать запись заново", "Жазбаны қайта бастау")}
+              </Button>
             )}
             {!assignment.active && <p>{t("Кампания завершена.", "Науқан аяқталды.")}</p>}
             {error && <p className="notice error" role="alert">{error}</p>}
@@ -497,9 +310,21 @@ function InterviewWorkspace({ assignment, exitGuard }: { assignment: Details; ex
                   <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
                   <span>{interviewConsentText[locale]}</span>
                 </label>
-                <Button disabled={!consent} onClick={() => void start()}>
-                  {t(phase === "interrupted" ? "Начать запись заново" : "Начать запись", phase === "interrupted" ? "Жазбаны қайта бастау" : "Жазбаны бастау")}
+                <Button disabled={!consent || offline} onClick={() => {
+                  microphoneCheck.stop();
+                  void start();
+                }}>
+                  {phase === "paused"
+                    ? t("Продолжить интервью", "Сұхбатты жалғастыру")
+                    : phase === "interrupted"
+                      ? t("Начать запись заново", "Жазбаны қайта бастау")
+                      : t("Начать запись", "Жазбаны бастау")}
                 </Button>
+                {phase === "paused" && seconds === 0 && (
+                  <Button variant="secondary" busy={busy} onClick={() => void finish()}>
+                    {t("Завершить интервью", "Сұхбатты аяқтау")}
+                  </Button>
+                )}
               </>
             )}
           </div>

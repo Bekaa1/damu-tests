@@ -22,6 +22,7 @@ import { auth } from "./auth";
 import { VideoController } from "./video-controller";
 import { startVideoConversion } from "./video-mp4";
 import { startVideoMaintenance } from "./video";
+import { interviewChunkBytes } from "../../../packages/core/interview";
 import { AppController } from "./controller";
 import { db } from "./db";
 import { startAttemptSweeper } from "./attempts";
@@ -91,6 +92,9 @@ app
     res.json({ demo: process.env.DEMO_MODE === "true" }),
   );
 app.getHttpAdapter().all("/api/auth/{*path}", toNodeHandler(auth));
+app.use("/api/video/:id/interview-buffer/chunks", express.raw({
+  type: "application/octet-stream", limit: interviewChunkBytes,
+}));
 app.use(express.json({ limit: "12mb" }));
 app.use((req: any, res: any, next: any) => {
   res.setHeader("Cache-Control", "no-store");

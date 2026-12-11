@@ -1,6 +1,11 @@
 export const interviewTitle = { ru: "Онлайн-интервью", kk: "Онлайн сұхбат" };
 export const interviewMinimumSeconds = 30 * 60;
-export const interviewConsentVersion = "damu-interview-2026-12-11";
+export const interviewConsentVersion = "damu-interview-2026-12-12";
+export const interviewOfflinePauseMs = 5 * 60 * 1000;
+export const interviewChunkBytes = 1024 * 1024;
+export const interviewMaxChunks = 10_000;
+export const interviewMaxSegments = 128;
+export const interviewMaxBufferedBytes = 384 * 1024 * 1024;
 export const openVideoStates = ["connecting", "starting", "recording", "closing"];
 
 export const interviewInstructions = {
@@ -23,8 +28,8 @@ export const interviewInstructions = {
 };
 
 export const interviewConsentText = {
-  ru: "Я ознакомился(ась) с инструкцией и вопросами и согласен(на) на запись видео и звука моего интервью. Администратор организации может посмотреть прямой эфир и запись. Запись хранится до трёх месяцев.",
-  kk: "Нұсқаулықпен және сұрақтармен таныстым. Сұхбатымның бейнесі мен дыбысының жазылуына келісемін. Ұйым әкімшісі тікелей эфир мен жазбаны көре алады. Жазба үш айға дейін сақталады.",
+  ru: "Я ознакомился(ась) с инструкцией и вопросами и согласен(на) на запись видео и звука моего интервью. До подтверждения загрузки фрагменты временно сохраняются в этом браузере. Администратор организации может посмотреть прямой эфир и запись. Запись хранится до трёх месяцев.",
+  kk: "Нұсқаулықпен және сұрақтармен таныстым. Сұхбатымның бейнесі мен дыбысының жазылуына келісемін. Жүктеу расталғанша жазба бөліктері осы браузерде уақытша сақталады. Ұйым әкімшісі тікелей эфир мен жазбаны көре алады. Жазба үш айға дейін сақталады.",
 };
 
 export const interviewQuestions = {
