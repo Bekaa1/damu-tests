@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { ArrowLeft, Video } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { ArrowLeft, Mic, Video } from "lucide-react";
 import type { LocalTrack, Room } from "livekit-client";
 import { interviewConsentText, interviewTitle } from "../../../packages/core/interview";
 import { api, Badge, Button, isNetworkErrorMessage, LoadState, PageTitle, Panel, post, useApp, useData } from "./ui";
@@ -27,6 +27,94 @@ type Capture = {
   stopped: boolean;
   finishing: boolean;
 };
+
+const interviewAudio = { echoCancellation: true, noiseSuppression: true };
+
+type MicrophoneState =
+  | { status: "idle" | "opening" | "denied" | "unavailable" }
+  | { status: "listening"; level: number; heard: boolean };
+type MicrophoneSession = { context: AudioContext; stream?: MediaStream; timer?: number };
+
+function useMicrophoneCheck() {
+  const [state, setState] = useState<MicrophoneState>({ status: "idle" });
+  const active = useRef<MicrophoneSession | null>(null);
+  const release = useCallback(() => {
+    const session = active.current;
+    if (!session) return;
+    active.current = null;
+    window.clearInterval(session.timer);
+    session.stream?.getTracks().forEach(track => track.stop());
+    void session.context.close().catch(() => {});
+  }, []);
+
+  const stop = useCallback(() => {
+    release();
+    setState({ status: "idle" });
+  }, [release]);
+
+  useEffect(() => {
+    window.addEventListener("pagehide", stop);
+    return () => {
+      window.removeEventListener("pagehide", stop);
+      release();
+    };
+  }, [release, stop]);
+
+  async function start() {
+    if (active.current) return;
+    if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) {
+      setState({ status: "unavailable" });
+      return;
+    }
+
+    let session: MicrophoneSession | undefined;
+    try {
+      session = { context: new AudioContext() };
+      active.current = session;
+      setState({ status: "opening" });
+      await session.context.resume();
+      if (active.current !== session) return;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: interviewAudio });
+      if (active.current !== session) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      session.stream = stream;
+      const mic = stream.getAudioTracks()[0];
+      if (mic?.readyState !== "live") throw new Error("No live microphone track");
+      mic.addEventListener("ended", () => {
+        if (active.current !== session) return;
+        release();
+        setState({ status: "unavailable" });
+      }, { once: true });
+
+      const analyser = session.context.createAnalyser();
+      session.context.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Float32Array(analyser.fftSize);
+      setState({ status: "listening", level: 0, heard: false });
+      session.timer = window.setInterval(() => {
+        analyser.getFloatTimeDomainData(samples);
+        let energy = 0;
+        for (const sample of samples) energy += sample * sample;
+        const decibels = 20 * Math.log10(Math.sqrt(energy / samples.length));
+        const level = Math.round(Math.min(100, Math.max(0, (decibels + 60) * 2)));
+        const signal = decibels > -42;
+        setState(previous => {
+          if (previous.status !== "listening") return previous;
+          const heard = previous.heard || signal;
+          return previous.level === level && previous.heard === heard ? previous : { status: "listening", level, heard };
+        });
+      }, 100);
+    } catch (error) {
+      if (session && active.current !== session) return;
+      release();
+      const name = error instanceof Error ? error.name : "";
+      setState({ status: name === "NotAllowedError" || name === "SecurityError" ? "denied" : "unavailable" });
+    }
+  }
+
+  return { state, start, stop };
+}
 
 function disconnect(capture: Capture) {
   capture.stopped = true;
@@ -112,6 +200,7 @@ function InterviewWorkspace({ assignment, exitGuard }: { assignment: Details; ex
   const [busy, setBusy] = useState(false);
   const [seconds, setSeconds] = useState(assignment.minimumSeconds);
   const [error, setError] = useState("");
+  const microphoneCheck = useMicrophoneCheck();
   const current = useRef<Capture | null>(null);
   const preview = useRef<HTMLVideoElement>(null);
   const questions = useRef<HTMLElement>(null);
@@ -216,6 +305,7 @@ function InterviewWorkspace({ assignment, exitGuard }: { assignment: Details; ex
 
   async function start() {
     if (!consent || current.current) return;
+    microphoneCheck.stop();
     const capture: Capture = { stopped: false, finishing: false };
     current.current = capture;
     setError("");
@@ -225,7 +315,7 @@ function InterviewWorkspace({ assignment, exitGuard }: { assignment: Details; ex
       const { createLocalTracks, Room, RoomEvent, Track } = await import("livekit-client");
       if (capture.stopped) return;
       capture.tracks = await createLocalTracks({
-        audio: { echoCancellation: true, noiseSuppression: true },
+        audio: interviewAudio,
         video: { facingMode: "user", resolution: { width: 640, height: 360, frameRate: 15 } },
       });
       if (capture.stopped) {
@@ -367,6 +457,42 @@ function InterviewWorkspace({ assignment, exitGuard }: { assignment: Details; ex
             {error && <p className="notice error" role="alert">{error}</p>}
             {canStart && (
               <>
+                <div className="interview-mic-check">
+                  <div className="row">
+                    <Button
+                      variant="secondary"
+                      busy={microphoneCheck.state.status === "opening"}
+                      onClick={() => {
+                        if (microphoneCheck.state.status === "listening") microphoneCheck.stop();
+                        else void microphoneCheck.start();
+                      }}
+                    >
+                      <Mic size={16} />
+                      {microphoneCheck.state.status === "listening"
+                        ? t("Остановить проверку", "Тексеруді тоқтату")
+                        : t("Проверить микрофон", "Микрофонды тексеру")}
+                    </Button>
+                  </div>
+                  {microphoneCheck.state.status === "listening" && (
+                    <>
+                      <meter
+                        min={0}
+                        max={100}
+                        value={microphoneCheck.state.level}
+                        aria-label={t("Уровень сигнала микрофона", "Микрофон сигналының деңгейі")}
+                      />
+                      <p role="status">{microphoneCheck.state.heard
+                        ? t("Микрофон улавливает звук.", "Микрофон дыбысты қабылдап тұр.")
+                        : t("Скажите несколько слов. Индикатор должен двигаться.", "Бірнеше сөз айтыңыз. Индикатор қозғалуы керек.")}</p>
+                    </>
+                  )}
+                  {microphoneCheck.state.status === "denied" && (
+                    <p role="status">{t("Разрешите доступ к микрофону в настройках браузера.", "Браузер баптауларында микрофонға рұқсат беріңіз.")}</p>
+                  )}
+                  {microphoneCheck.state.status === "unavailable" && (
+                    <p role="status">{t("Не удалось проверить микрофон. Проверьте подключение устройства.", "Микрофонды тексеру мүмкін болмады. Құрылғының қосылуын тексеріңіз.")}</p>
+                  )}
+                </div>
                 <label className="row align-start">
                   <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
                   <span>{interviewConsentText[locale]}</span>
