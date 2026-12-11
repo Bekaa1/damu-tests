@@ -2957,3 +2957,70 @@ tbody tr:hover {
 @media(prefers-reduced-motion:reduce){.report-indeterminate span{animation:none;width:100%;opacity:.45}}
 
 .consent-screen{min-height:100dvh;display:grid;place-items:center;background:#f4f7f8;padding:24px}.consent-screen form{max-width:760px;padding:32px;display:grid;gap:24px}.consent-screen p{line-height:1.8}.time-limit-before{font-size:21px;line-height:1.6;font-weight:600;color:#163e43}.test-meta span:has(svg){font-size:16px}.test-timer{font-size:23px!important;white-space:nowrap}.competency-config{border:1px solid #dbe3e7;border-radius:8px;padding:16px}.competency-config summary{cursor:pointer;font-size:18px;font-weight:600}.competency-config[open] summary{margin-bottom:20px}.source-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.source-options input:not([type=checkbox]){width:100%;margin-top:8px}.consensus-card{padding:20px;border:1px solid #dbe3e7;border-radius:8px;display:grid;gap:14px}.consensus-card details{padding:12px;background:#f5f8f9}.consensus-card details summary{cursor:pointer}.consensus-card textarea{min-height:95px}@media(max-width:640px){.source-options{grid-template-columns:1fr}.consent-screen form{padding:22px}.consent-screen h1{font-size:24px}.test-timer{font-size:20px!important}}
+
+.interview-invitation,
+.interview-admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px;
+}
+.interview-invitation { margin-bottom: 16px; }
+.interview-invitation h2 { margin: 0 0 4px; font-size: 18px; }
+.interview-invitation p { margin: 0; }
+.interview-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.interview-controls { position: sticky; top: 16px; }
+.interview-instructions,
+.interview-questions {
+  padding: 0 24px 20px 46px;
+  line-height: 1.55;
+}
+.interview-instructions { list-style: disc; }
+.interview-questions { list-style: decimal; }
+.interview-instructions li + li,
+.interview-questions li + li { margin-top: 10px; }
+.interview-questions li::marker { font-weight: 700; }
+.interview-preview {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #142631;
+}
+.interview-clock {
+  display: block;
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+}
+.interview-table { overflow-x: auto; }
+@media (max-width: 740px) {
+  .interview-layout {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .interview-controls { position: static; }
+}
+
+@media (max-width: 740px) {
+  .interview-layout.is-recording .interview-controls {
+    order: -1;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+  .interview-layout.is-recording .interview-preview {
+    width: 104px;
+  }
+  .interview-layout.is-recording .interview-clock {
+    display: inline;
+    font-size: 18px;
+  }
+}

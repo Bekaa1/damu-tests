@@ -105,6 +105,7 @@ model OrganizationUnit {
   @@map("organization_units")
 }
 model Membership {
+  interviews InterviewAssignment[]
   testSchedules ParticipantSchedule[]
   competencyConsensus CompetencyConsensus[]
   groupAssignments ParticipantGroup[]
@@ -138,6 +139,7 @@ model Membership {
   @@map("memberships")
 }
 model Campaign {
+  interviews InterviewAssignment[]
   testSchedules ParticipantSchedule[]
   country String?
   competencyConsensus CompetencyConsensus[]
@@ -290,7 +292,28 @@ model TestAttempt {
   @@unique([id,organizationId])
   @@map("test_attempts")
 }
+model InterviewAssignment {
+  id String @id @default(cuid())
+  organizationId String
+  campaignId String
+  membershipId String
+  campaign Campaign @relation(fields:[campaignId,organizationId],references:[id,organizationId],onDelete:Cascade)
+  membership Membership @relation(fields:[membershipId,organizationId],references:[id,organizationId],onDelete:Cascade)
+  createdAt DateTime @default(now())
+  consentVersion String?
+  consentLocale String?
+  consentedAt DateTime?
+  completedAt DateTime?
+  videoSessions VideoSession[]
+  @@unique([campaignId,membershipId])
+  @@index([organizationId,membershipId])
+  @@map("interview_assignments")
+}
 model VideoSession {
+  interviewAssignmentId String?
+  interviewAssignment InterviewAssignment? @relation(fields:[interviewAssignmentId],references:[id],onDelete:SetNull)
+  recordingStartedAt DateTime?
+  finishRequestedAt DateTime?
   id String @id @default(uuid())
   attemptId String?
   attempt TestAttempt? @relation(fields:[attemptId], references:[id], onDelete:SetNull)
@@ -305,6 +328,7 @@ model VideoSession {
   @@index([organizationId,campaignId,createdAt])
   @@index([attemptId,state])
   @@index([state,expiresAt])
+  @@index([interviewAssignmentId,createdAt])
   @@map("video_sessions")
 }
 model UserAnswer {

@@ -11,12 +11,16 @@ import {
 } from "@nestjs/common";
 import type { Response } from "express";
 import { AccessGuard, type AuthRequest } from "./access";
+import { assignedInterviews, assignInterviews, interviewDetails, myInterview } from "./interviews";
 import {
+  abandonInterview,
   acceptVideo,
   adminSessions,
   checkCamera,
   closeCamera,
+  finishInterview,
   openCamera,
+  openInterviewCamera,
   recordingFile,
   retryVideoConversion,
   watch,
@@ -25,6 +29,27 @@ import {
 @Controller("api")
 @UseGuards(AccessGuard)
 export class VideoController {
+  @Get("my/interview") myInterview(@Req() r: AuthRequest, @Query("campaignId") campaignId: string) {
+    return myInterview(r.ctx, campaignId);
+  }
+  @Get("interviews") interviews(@Req() r: AuthRequest, @Query("campaignId") campaignId: string) {
+    return assignedInterviews(r.ctx, campaignId);
+  }
+  @Post("interviews/assign") assign(@Req() r: AuthRequest, @Body() body: unknown) {
+    return assignInterviews(r.ctx, body);
+  }
+  @Get("interviews/:id") interview(@Req() r: AuthRequest, @Param("id") id: string) {
+    return interviewDetails(r.ctx, id);
+  }
+  @Post("interviews/:id/camera") interviewCamera(@Req() r: AuthRequest, @Param("id") id: string, @Body() body: unknown) {
+    return openInterviewCamera(r.ctx, id, body);
+  }
+  @Post("video/:id/finish-interview") finishInterview(@Req() r: AuthRequest, @Param("id") id: string) {
+    return finishInterview(r.ctx, id);
+  }
+  @Post("video/:id/abandon-interview") abandonInterview(@Req() r: AuthRequest, @Param("id") id: string) {
+    return abandonInterview(r.ctx, id);
+  }
   @Post("me/video-consent") consent(
     @Req() r: AuthRequest,
     @Body() body: unknown,

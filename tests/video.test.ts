@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { recordingPath, removeRecordingFiles } from "../apps/api/src/video-mp4";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EgressClient, EgressStatus, RoomServiceClient } from "livekit-server-sdk";
+import { EgressClient, EgressStatus, RoomServiceClient, TrackSource, TrackType } from "livekit-server-sdk";
 import {
   adminSessions,
+  finishInterview,
   reconcileVideos,
   recordingFile,
   requireRecording,
@@ -19,6 +20,8 @@ import { db } from "../apps/api/src/db";
 vi.mock("../apps/api/src/db", () => ({
   db: {
     videoSession: { findFirst: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
+    interviewAssignment: { findFirst: vi.fn(), updateMany: vi.fn() },
+    $transaction: vi.fn(),
   },
   audit: vi.fn(),
 }));
@@ -107,7 +110,7 @@ describe("private video access", () => {
           id: "id",
           organizationId: "fund",
           campaignId: "campaign",
-          attemptId: { not: null },
+          OR: [{ attemptId: { not: null } }, { interviewAssignmentId: { not: null } }],
         },
       }),
     );
@@ -205,6 +208,88 @@ it("recovers a finalized file after a late ENDING event and waits for incomplete
   } finally {
     list.mockRestore();
     close.mockRestore();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+function stubInterviewMedia() {
+  vi.stubEnv("VIDEO_ORGANIZATION_ID", "fund");
+  vi.stubEnv("VIDEO_CAMPAIGN_ID", "campaign");
+  vi.stubEnv("LIVEKIT_API_KEY", "test");
+  vi.stubEnv("LIVEKIT_API_SECRET", "test-only-credential");
+  vi.stubEnv("LIVEKIT_URL", "http://localhost:7880");
+  vi.stubEnv("LIVEKIT_PUBLIC_URL", "ws://localhost:7880");
+}
+
+it.each([[1_799_999, false], [1_800_000, true]])(
+  "checks the 30-minute finish gate at %i ms",
+  async (elapsed, allowed) => {
+    stubInterviewMedia();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(db.videoSession.findFirst).mockResolvedValue({
+        id: "video", interviewAssignmentId: "interview", state: "recording",
+        recordingStartedAt: new Date(Date.now() - elapsed),
+      } as never);
+      vi.mocked(db.interviewAssignment.findFirst).mockResolvedValue({ completedAt: null } as never);
+      vi.mocked(db.videoSession.updateMany).mockResolvedValue({ count: 1 });
+      vi.spyOn(EgressClient.prototype, "listEgress").mockResolvedValue([{ status: EgressStatus.EGRESS_ACTIVE }] as never);
+      vi.spyOn(RoomServiceClient.prototype, "getParticipant").mockResolvedValue({ tracks: [
+        { source: TrackSource.CAMERA, type: TrackType.VIDEO, mimeType: "video/vp8", muted: false },
+        { source: TrackSource.MICROPHONE, type: TrackType.AUDIO, mimeType: "audio/opus", muted: false },
+      ] } as never);
+      const close = vi.spyOn(RoomServiceClient.prototype, "deleteRoom").mockResolvedValue(undefined);
+      if (allowed) {
+        await expect(finishInterview(user("employee"), "video")).resolves.toEqual({ finishing: true });
+        expect(db.videoSession.updateMany).toHaveBeenCalledWith({
+          where: { id: "video", state: "recording", finishRequestedAt: null },
+          data: { state: "closing", finishRequestedAt: expect.any(Date) },
+        });
+        expect(close).toHaveBeenCalledOnce();
+      } else {
+        await expect(finishInterview(user("employee"), "video")).rejects.toMatchObject({ status: 409 });
+        expect(db.videoSession.updateMany).not.toHaveBeenCalled();
+        expect(close).not.toHaveBeenCalled();
+      }
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  },
+);
+
+it.each([
+  [1_799_999_999_999n, true, false],
+  [1_800_000_000_000n, true, true],
+  [1_800_000_000_000n, false, false],
+])("checks completed interview against file duration %s, finish requested %s", async (duration, requested, completed) => {
+  const directory = await mkdtemp(join(tmpdir(), "assessflow-interview-"));
+  const id = randomUUID();
+  stubInterviewMedia();
+  vi.stubEnv("VIDEO_RECORDINGS_DIR", directory);
+  const started = new Date(Date.now() - 1_810_000);
+  try {
+    await writeFile(recordingPath(id, ".mp4"), "12345");
+    vi.mocked(db.videoSession.findMany).mockResolvedValueOnce([]).mockResolvedValueOnce([{
+      id, egressId: "job", state: "closing", createdAt: started,
+      interviewAssignmentId: "interview", finishRequestedAt: requested ? new Date() : null,
+      interviewAssignment: { campaign: { status: "active" }, membership: { status: "active" } },
+    }] as never);
+    vi.mocked(db.$transaction).mockImplementation(async fn => (fn as (tx: typeof db) => Promise<unknown>)(db));
+    vi.mocked(db.videoSession.updateMany).mockResolvedValue({ count: 1 });
+    vi.spyOn(EgressClient.prototype, "listEgress").mockResolvedValue([{
+      egressId: "job", status: EgressStatus.EGRESS_COMPLETE,
+      endedAt: BigInt(Date.now()) * 1_000_000n,
+      fileResults: [{ filename: "/out/" + id + ".mp4", duration, size: 5n }],
+    }] as never);
+    vi.spyOn(RoomServiceClient.prototype, "deleteRoom").mockResolvedValue(undefined);
+    await reconcileVideos();
+    expect(db.videoSession.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ state: "ready" }),
+    }));
+    expect(db.interviewAssignment.updateMany).toHaveBeenCalledTimes(completed ? 1 : 0);
+  } finally {
+    vi.restoreAllMocks();
     await rm(directory, { recursive: true, force: true });
   }
 });

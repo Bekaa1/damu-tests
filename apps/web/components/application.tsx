@@ -57,6 +57,8 @@ import { EmployeeHome, TestRunner } from "./employee";
 import { ReportCenter } from "./report-center";
 import { GroupWorkspace } from "./group-workspace";
 const VideoArchive = dynamic(() => import("./video-archive").then(m => m.VideoArchive));
+const InterviewPage = dynamic(() => import("./interview").then(m => m.InterviewPage));
+const InterviewAdmin = dynamic(() => import("./interview-admin").then(m => m.InterviewAdmin));
 
 export function Application() {
   const router = useRouter(),
@@ -131,7 +133,8 @@ export function Application() {
     if (
       me?.role === "employee" &&
       path !== "/cabinet" &&
-      !path.startsWith("/test/")
+      !path.startsWith("/test/") &&
+      !path.startsWith("/interview/")
     )
       router.replace("/cabinet");
   }, [me, path, router]);
@@ -239,7 +242,10 @@ export function Application() {
             label: t("Модель компетенций", "Құзыреттер моделі"),
             icon: SlidersHorizontal,
           },
-          ...(canViewVideo ? [{ href: "/video", label: t("Видеозаписи", "Бейнежазбалар"), icon: Eye }] : []),
+          ...(canViewVideo ? [
+            { href: "/interviews", label: t("Интервью", "Сұхбат"), icon: ClipboardCheck },
+            { href: "/video", label: t("Видеозаписи", "Бейнежазбалар"), icon: Eye },
+          ] : []),
           {
             href: "/analytics",
             label: t("Аналитика", "Талдау"),
@@ -326,7 +332,9 @@ export function Application() {
     .filter(Boolean)
     .join(" · ");
   let page =
-    isEmployee && !path.startsWith("/test/") ? (
+    isEmployee && path.startsWith("/interview/") ? (
+      <InterviewPage key={path} id={path.split("/")[2]} />
+    ) : isEmployee && !path.startsWith("/test/") ? (
       <EmployeeHome />
     ) : path === "/cabinet" ? (
       isEmployee ? (
@@ -350,6 +358,8 @@ export function Application() {
       <Library />
     ) : path === "/model" ? (
       <div className="stack"><CompetencyModelEditor key={me.organization?.id} onSaved={() => {}} /></div>
+    ) : path === "/interviews" ? (
+      canViewVideo ? <InterviewAdmin key={campaign} /> : <AccessDenied t={t} onHome={() => router.replace("/")} />
     ) : path === "/video" ? (
       canViewVideo ? <VideoArchive key={campaign} /> : <AccessDenied t={t} onHome={() => router.replace("/")} />
     ) : path === "/analytics" ? (

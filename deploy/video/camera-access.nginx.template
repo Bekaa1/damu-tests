@@ -16,7 +16,7 @@ http {
 
     server {
         listen 8080;
-        location ~ "^/api/(attempts/[A-Za-z0-9_-]+/camera|video/[A-Za-z0-9_-]+/watch)$" {
+        location ~ "^/api/((attempts|interviews)/[A-Za-z0-9_-]+/camera|video/[A-Za-z0-9_-]+/watch)$" {
             limit_except POST { deny all; }
             access_log /tmp/credential-status.log credential_status;
             set $backend ${CAMERA_API_UPSTREAM};

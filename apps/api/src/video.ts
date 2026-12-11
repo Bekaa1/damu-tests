@@ -7,6 +7,9 @@ import {
 import {
   AccessToken,
   DirectFileOutput,
+  EncodedFileOutput,
+  EncodedFileType,
+  EncodingOptions,
   EgressClient,
   EgressStatus,
   RoomServiceClient,
@@ -20,6 +23,15 @@ import { recordingPath, removeRecordingFiles } from "./video-mp4";
 import { z } from "zod";
 import type { Context } from "./access";
 import { db, audit, json } from "./db";
+import { ownInterview } from "./interviews";
+import {
+  interviewConsentText,
+  interviewConsentVersion,
+  interviewDurationIsEnough,
+  interviewRemainingSeconds,
+  interviewTitle,
+  openVideoStates as openStates,
+} from "../../../packages/core/interview";
 import {
   videoConsentText,
   videoConsentVersion,
@@ -31,7 +43,6 @@ import {
   videoCampaign,
 } from "./video-scope";
 
-const openStates = ["connecting", "starting", "recording", "closing"];
 const roomName = (id: string) => "assessment-" + id;
 
 function media() {
@@ -71,7 +82,11 @@ async function credential(s: VideoSession, identity: string, publish: boolean) {
     canSubscribe: !publish,
     canPublish: publish,
     canPublishData: false,
-    ...(publish ? { canPublishSources: [TrackSource.CAMERA] } : {}),
+    ...(publish ? {
+      canPublishSources: s.interviewAssignmentId
+        ? [TrackSource.CAMERA, TrackSource.MICROPHONE]
+        : [TrackSource.CAMERA],
+    } : {}),
   });
   return { id: s.id, url: publicUrl, token: await token.toJwt() };
 }
@@ -153,7 +168,7 @@ async function activeAttempt(ctx: Context, attemptId: string) {
 }
 export async function openCamera(ctx: Context, attemptId: string) {
   const a = await activeAttempt(ctx, attemptId);
-  const { rooms } = media();
+  media();
   const session = await db.videoSession.create({
     data: {
       attemptId,
@@ -162,8 +177,53 @@ export async function openCamera(ctx: Context, attemptId: string) {
       campaignId: a.assignment.campaignId,
     },
   });
+  return openVideoRoom(session);
+}
+
+export async function openInterviewCamera(ctx: Context, id: string, input: unknown) {
+  const { locale } = z.object({
+    accepted: z.literal(true),
+    version: z.literal(interviewConsentVersion),
+    locale: z.enum(["ru", "kk"]),
+  }).parse(input);
+  const assignment = await ownInterview(ctx, id);
+  if (assignment.campaign.status !== "active")
+    throw new ConflictException("Кампания завершена");
+  media();
+  const session = await db.$transaction(async (tx) => {
+    const [current] = await tx.$queryRaw<{ completedAt: Date | null; consentVersion: string | null }[]> `SELECT "completedAt", "consentVersion" FROM interview_assignments WHERE id = ${id} FOR UPDATE`;
+    if (!current || current.completedAt) throw new ConflictException("Интервью завершено");
+    if (await tx.videoSession.count({ where: { interviewAssignmentId: id, state: { in: openStates } } }))
+      throw new ConflictException("Есть подключение к интервью. Дождитесь его закрытия и попробуйте снова");
+    if (current.consentVersion !== interviewConsentVersion) {
+      const at = new Date();
+      await tx.interviewAssignment.update({
+        where: { id },
+        data: { consentVersion: interviewConsentVersion, consentLocale: locale, consentedAt: at },
+      });
+      await tx.auditLog.create({
+        data: {
+          organizationId: assignment.organizationId, actorId: ctx.user.id, entityId: id,
+          action: "interview.consent",
+          detail: json({ at, version: interviewConsentVersion, locale, text: interviewConsentText[locale] }),
+        },
+      });
+    }
+    return tx.videoSession.create({
+      data: {
+        interviewAssignmentId: id,
+        organizationId: assignment.organizationId,
+        membershipId: assignment.membershipId,
+        campaignId: assignment.campaignId,
+      },
+    });
+  });
+  return openVideoRoom(session);
+}
+
+async function openVideoRoom(session: VideoSession) {
   try {
-    await rooms.createRoom({
+    await media().rooms.createRoom({
       name: roomName(session.id),
       emptyTimeout: 60,
       departureTimeout: 5,
@@ -191,7 +251,7 @@ async function owned(ctx: Context, id: string) {
     throw new NotFoundException();
   return s;
 }
-async function cameraTrack(s: VideoSession, connecting = false) {
+async function participantTracks(s: VideoSession) {
   const p = await media()
     .rooms.getParticipant(roomName(s.id), "camera")
     .catch((error: { code?: string }) => {
@@ -199,7 +259,11 @@ async function cameraTrack(s: VideoSession, connecting = false) {
         throw new ConflictException("Камера отключена");
       throw new ServiceUnavailableException("Видеосервер временно недоступен");
     });
-  const track = p.tracks.find(
+  return p.tracks;
+}
+
+function cameraTrack(tracks: Awaited<ReturnType<typeof participantTracks>>, connecting = false) {
+  const track = tracks.find(
     (t) =>
       t.source === TrackSource.CAMERA &&
       t.type === TrackType.VIDEO &&
@@ -209,10 +273,28 @@ async function cameraTrack(s: VideoSession, connecting = false) {
   if (!track && !connecting) throw new ConflictException("Камера пока не передаёт видео");
   return track;
 }
+
+function microphoneTrack(tracks: Awaited<ReturnType<typeof participantTracks>>) {
+  return tracks.find(t => t.source === TrackSource.MICROPHONE && t.type === TrackType.AUDIO && !t.muted);
+}
+
+function interviewRecordingStatus(session: VideoSession, state = session.state) {
+  return {
+    state,
+    remainingSeconds: interviewRemainingSeconds(session.recordingStartedAt),
+    finishRequested: !!session.finishRequestedAt,
+  };
+}
+
 async function updateFromEgress(s: VideoSession, info: EgressInfo) {
   const output = info.fileResults[0];
   const nativeMp4 = output?.filename?.split("/").pop() === s.id + ".mp4";
-  const finishedState = nativeMp4 ? "ready" : "processing";
+  const finishedState = nativeMp4 ? "ready" : s.interviewAssignmentId ? "failed" : "processing";
+  const startedNs = output?.startedAt || info.startedAt;
+  const started =
+    s.interviewAssignmentId && !s.recordingStartedAt && startedNs > 0n && info.status === EgressStatus.EGRESS_ACTIVE
+      ? new Date(Number(startedNs / 1_000_000n))
+      : undefined;
   let state: string;
   let recoveredEnd: Date | undefined;
   switch (info.status) {
@@ -262,15 +344,27 @@ async function updateFromEgress(s: VideoSession, info: EgressInfo) {
     recoveredEnd ??
     (info.endedAt > 0n ? new Date(Number(info.endedAt / 1000000n)) : new Date());
   if (ended) await closeRoom(s);
-  if (s.state !== state || !s.egressId)
-    await db.videoSession.updateMany({
-      where: { id: s.id, state: s.state },
-      data: {
-        state,
-        egressId: info.egressId,
-        ...(ended ? { endedAt: end, expiresAt: videoExpiry(end) } : {}),
-      },
-    });
+  if (s.state !== state || !s.egressId || started) {
+    const where = { id: s.id, state: s.state };
+    const data = {
+      state,
+      egressId: info.egressId,
+      ...(started ? { recordingStartedAt: started } : {}),
+      ...(ended ? { endedAt: end, expiresAt: videoExpiry(end) } : {}),
+    };
+    const interviewId = s.interviewAssignmentId;
+    if (interviewId && s.finishRequestedAt && state === "ready" && interviewDurationIsEnough(output?.duration)) {
+      await db.$transaction(async (tx) => {
+        const result = await tx.videoSession.updateMany({ where, data });
+        if (result.count) await tx.interviewAssignment.updateMany({
+          where: { id: interviewId, completedAt: null },
+          data: { completedAt: end },
+        });
+      });
+    } else {
+      await db.videoSession.updateMany({ where, data });
+    }
+  }
   return state;
 }
 async function findJob(s: VideoSession) {
@@ -282,11 +376,26 @@ async function findJob(s: VideoSession) {
 }
 export async function checkCamera(ctx: Context, id: string) {
   let s = await owned(ctx, id);
-  if (!s.attemptId || !openStates.includes(s.state) || s.state === "closing")
+  const interviewId = s.interviewAssignmentId;
+  if (!openStates.includes(s.state) || s.state === "closing") {
+    if (interviewId) return interviewRecordingStatus(s);
     throw new ConflictException("Подключите камеру заново");
-  await activeAttempt(ctx, s.attemptId);
-  const track = await cameraTrack(s, s.state !== "recording");
-  if (!track) return { state: s.state };
+  }
+  if (interviewId) {
+    const assignment = await ownInterview(ctx, interviewId);
+    if (assignment.completedAt || assignment.campaign.status !== "active")
+      throw new ConflictException("Интервью завершено");
+  } else {
+    if (!s.attemptId) throw new ConflictException("Подключите камеру заново");
+    await activeAttempt(ctx, s.attemptId);
+  }
+  const tracks = await participantTracks(s);
+  const track = cameraTrack(tracks, s.state !== "recording");
+  const mic = interviewId ? microphoneTrack(tracks) : undefined;
+  if (!track || (interviewId && (track.muted || !mic))) {
+    if (s.state === "recording") throw new ConflictException("Камера или микрофон отключены");
+    return interviewId ? interviewRecordingStatus(s) : { state: s.state };
+  }
   if (
     s.state === "connecting" &&
     (
@@ -296,26 +405,90 @@ export async function checkCamera(ctx: Context, id: string) {
       })
     ).count
   ) {
-    const outputDirectory = (process.env.VIDEO_EGRESS_DIR || "/out").replace(/\/$/, "");
-    const info = await media().recorder.startTrackEgress(
-      roomName(id),
-      new DirectFileOutput({
-        filepath: outputDirectory + "/" + id + (track.mimeType.toLowerCase() === "video/h264" ? ".mp4" : ".webm"),
-        disableManifest: true,
-      }),
-      track.sid,
-    );
-    await db.videoSession.updateMany({
-      where: { id, state: { in: openStates } },
-      data: { egressId: info.egressId },
-    });
+    const output = (process.env.VIDEO_EGRESS_DIR || "/out").replace(/\/$/, "") + "/" + id;
+    const { recorder } = media();
+    try {
+      const info = mic
+        ? await recorder.startTrackCompositeEgress(
+            roomName(id),
+            new EncodedFileOutput({ filepath: output + ".mp4", fileType: EncodedFileType.MP4, disableManifest: true }),
+            {
+              videoTrackId: track.sid,
+              audioTrackId: mic.sid,
+              encodingOptions: new EncodingOptions({
+                width: 640, height: 360, framerate: 15, videoBitrate: 400, audioBitrate: 64,
+              }),
+            },
+          )
+        : await recorder.startTrackEgress(
+            roomName(id),
+            new DirectFileOutput({
+              filepath: output + (track.mimeType.toLowerCase() === "video/h264" ? ".mp4" : ".webm"),
+              disableManifest: true,
+            }),
+            track.sid,
+          );
+      await db.videoSession.updateMany({
+        where: { id, state: { in: openStates } },
+        data: { egressId: info.egressId },
+      });
+    } catch (error) {
+      if (!interviewId) throw error;
+      await db.videoSession.updateMany({ where: { id, state: "starting" }, data: { state: "closing" } });
+      throw new ServiceUnavailableException("Не удалось начать запись интервью. Попробуйте снова");
+    }
   }
   s = await db.videoSession.findUniqueOrThrow({ where: { id } });
   const info = await findJob(s);
   if (track.muted && info?.status === EgressStatus.EGRESS_ACTIVE)
     return { state: "starting" };
-  return { state: info ? await updateFromEgress(s, info) : s.state };
+  const state = info ? await updateFromEgress(s, info) : s.state;
+  return interviewId
+    ? interviewRecordingStatus(await db.videoSession.findUniqueOrThrow({ where: { id } }), state)
+    : { state };
 }
+
+export async function finishInterview(ctx: Context, id: string) {
+  const s = await owned(ctx, id);
+  if (!s.interviewAssignmentId) throw new NotFoundException();
+  const assignment = await ownInterview(ctx, s.interviewAssignmentId);
+  if (assignment.completedAt || s.finishRequestedAt) return { finishing: true };
+  if (s.state !== "recording" || !s.recordingStartedAt)
+    throw new ConflictException("Запись интервью ещё не началась");
+  const info = await findJob(s);
+  if (info?.status !== EgressStatus.EGRESS_ACTIVE)
+    throw new ConflictException("Запись прервана. Начните интервью заново");
+  const tracks = await participantTracks(s);
+  cameraTrack(tracks);
+  if (!microphoneTrack(tracks)) throw new ConflictException("Микрофон отключён");
+  const now = new Date();
+  if (interviewRemainingSeconds(s.recordingStartedAt, now) > 0)
+    throw new ConflictException("Завершить можно после 30 минут записи");
+  const updated = await db.videoSession.updateMany({
+    where: { id, state: "recording", finishRequestedAt: null },
+    data: { state: "closing", finishRequestedAt: now },
+  });
+  if (!updated.count) {
+    const latest = await db.videoSession.findUnique({ where: { id } });
+    if (!latest?.finishRequestedAt) throw new ConflictException("Запись уже остановлена");
+    return { finishing: true };
+  }
+  // Maintenance also closes this room if the media server is momentarily unavailable.
+  await closeRoom(s).catch(() => {});
+  return { finishing: true };
+}
+
+export async function abandonInterview(ctx: Context, id: string) {
+  const s = await owned(ctx, id);
+  if (!s.interviewAssignmentId) throw new NotFoundException();
+  const updated = await db.videoSession.updateMany({
+    where: { id, state: { in: ["connecting", "starting", "recording"] }, finishRequestedAt: null },
+    data: { state: "closing" },
+  });
+  if (updated.count) await closeRoom(s).catch(() => {});
+  return { closed: true };
+}
+
 export async function requireRecording(
   ctx: Context,
   attemptId: string,
@@ -339,6 +512,7 @@ async function closeRoom(s: VideoSession) {
 }
 export async function closeCamera(ctx: Context, id: string) {
   const s = await owned(ctx, id);
+  if (s.interviewAssignmentId) throw new NotFoundException();
   if (openStates.includes(s.state)) {
     await db.videoSession.updateMany({
       where: { id, state: { in: openStates } },
@@ -355,17 +529,22 @@ export async function adminSessions(ctx: Context, campaignId: string) {
     where: {
       organizationId: ctx.org!.id,
       campaignId,
-      attemptId: { not: null },
-      OR: [
-        { state: "recording" },
-        {
-          state: { in: ["processing", "ready", "conversion_failed"] },
-          expiresAt: { gt: new Date() },
-        },
+      AND: [
+        { OR: [{ attemptId: { not: null } }, { interviewAssignmentId: { not: null } }] },
+        { OR: [
+          { state: "recording" },
+          {
+            state: { in: ["processing", "ready", "conversion_failed"] },
+            expiresAt: { gt: new Date() },
+          },
+        ] },
       ],
     },
     orderBy: { createdAt: "desc" },
     include: {
+      interviewAssignment: {
+        select: { completedAt: true, membership: { select: { user: { select: { name: true } } } } },
+      },
       attempt: {
         select: {
           status: true,
@@ -381,14 +560,17 @@ export async function adminSessions(ctx: Context, campaignId: string) {
   });
   return rows
     .filter(
-      (s) => s.state !== "recording" || s.attempt?.status === "in_progress",
+      (s) => s.state !== "recording" || (s.interviewAssignment
+        ? !s.interviewAssignment.completedAt
+        : s.attempt?.status === "in_progress"),
     )
     .map((s) => ({
       id: s.id,
       state: s.state,
-      name: s.attempt!.assignment.membership.user.name,
-      test: s.attempt!.assignment.testVersion.test.name,
-      started: s.createdAt,
+      name: s.interviewAssignment?.membership.user.name ?? s.attempt!.assignment.membership.user.name,
+      test: s.interviewAssignment ? interviewTitle : s.attempt!.assignment.testVersion.test.name,
+      kind: s.interviewAssignment ? "interview" : "test",
+      started: s.recordingStartedAt ?? s.createdAt,
       ended: s.endedAt,
       expires: s.expiresAt,
     }));
@@ -400,9 +582,12 @@ async function forAdmin(ctx: Context, id: string) {
       id,
       organizationId: ctx.org!.id,
       campaignId: videoCampaign(ctx.org!.id)!,
-      attemptId: { not: null },
+      OR: [{ attemptId: { not: null } }, { interviewAssignmentId: { not: null } }],
     },
-    include: { attempt: { select: { status: true, expiresAt: true } } },
+    include: {
+      attempt: { select: { status: true, expiresAt: true } },
+      interviewAssignment: { select: { completedAt: true } },
+    },
   });
   if (!s) throw new NotFoundException();
   return s;
@@ -411,11 +596,13 @@ export async function watch(ctx: Context, id: string) {
   const s = await forAdmin(ctx, id);
   if (
     s.state !== "recording" ||
-    s.attempt?.status !== "in_progress" ||
-    (s.attempt.expiresAt && s.attempt.expiresAt <= new Date())
+    (s.interviewAssignment
+      ? !!s.interviewAssignment.completedAt
+      : s.attempt?.status !== "in_progress" ||
+        (s.attempt.expiresAt && s.attempt.expiresAt <= new Date()))
   )
     throw new ConflictException("Эфир завершён");
-  await cameraTrack(s);
+  cameraTrack(await participantTracks(s));
   await audit(ctx.org!.id, ctx.user.id, "video.watch", id);
   return credential(s, "viewer-" + crypto.randomUUID(), false);
 }
@@ -454,7 +641,7 @@ export async function reconcileVideos() {
   const remove = await db.videoSession.findMany({
     where: {
       state: { notIn: openStates.concat("deleted") },
-      OR: [{ expiresAt: { lte: now } }, { attemptId: null }],
+      OR: [{ expiresAt: { lte: now } }, { attemptId: null, interviewAssignmentId: null }],
     },
   });
   for (const s of remove) {
@@ -464,7 +651,7 @@ export async function reconcileVideos() {
           where: {
             id: s.id,
             state: { notIn: openStates.concat("deleted") },
-            OR: [{ expiresAt: { lte: now } }, { attemptId: null }],
+            OR: [{ expiresAt: { lte: now } }, { attemptId: null, interviewAssignmentId: null }],
           },
           data: { state: "deleted" },
         });
@@ -477,27 +664,28 @@ export async function reconcileVideos() {
   }
   const sessions = await db.videoSession.findMany({
     where: { state: { in: openStates } },
-    include: { attempt: { select: { status: true, expiresAt: true } } },
+    include: {
+      attempt: { select: { status: true, expiresAt: true } },
+      interviewAssignment: { select: {
+        completedAt: true,
+        campaign: { select: { status: true } },
+        membership: { select: { status: true } },
+      } },
+    },
   });
   for (let i = 0; i < sessions.length; i += 8)
     await Promise.all(
       sessions.slice(i, i + 8).map(async (s) => {
         try {
           const stale = now.getTime() - s.createdAt.getTime() > 120000;
-          if (
-            s.state === "closing" ||
-            !s.attempt ||
-            s.attempt.status !== "in_progress" ||
-            (s.attempt.expiresAt && s.attempt.expiresAt <= now) ||
-            (stale && ["starting", "connecting"].includes(s.state))
-          )
+          const active = s.interviewAssignment
+            ? !s.interviewAssignment.completedAt &&
+              s.interviewAssignment.campaign.status === "active" &&
+              s.interviewAssignment.membership.status === "active"
+            : s.attempt?.status === "in_progress" && (!s.attempt.expiresAt || s.attempt.expiresAt > now);
+          if (s.state === "closing" || !active || (stale && ["starting", "connecting"].includes(s.state)))
             await closeRoom(s);
-          if (
-            s.state === "connecting" &&
-            !stale &&
-            s.attempt?.status === "in_progress"
-          )
-            return;
+          if (s.state === "connecting" && !stale && active) return;
           const info = await findJob(s);
           if (info) await updateFromEgress(s, info);
           else if (stale) {

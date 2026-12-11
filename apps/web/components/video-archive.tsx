@@ -6,12 +6,13 @@ type Row = {
   id: string;
   name: string;
   test: Record<string, string>;
+  kind?: "test" | "interview";
   state: "ready" | "recording" | "processing" | "conversion_failed";
   started: string;
   ended?: string;
   expires?: string;
 };
-function Stream({ id }: { id: string }) {
+function Stream({ id, withAudio }: { id: string; withAudio: boolean }) {
   const { t } = useApp();
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState("");
@@ -30,7 +31,8 @@ function Stream({ id }: { id: string }) {
       };
       room
         .on(RoomEvent.TrackSubscribed, (track) => {
-          if (!cancelled && video.current && track.kind === Track.Kind.Video)
+          if (!cancelled && video.current &&
+              (track.kind === Track.Kind.Video || (withAudio && track.kind === Track.Kind.Audio)))
             track.attach(video.current);
         })
         .on(RoomEvent.Disconnected, () => {
@@ -46,7 +48,7 @@ function Stream({ id }: { id: string }) {
       cancelled = true;
       stop?.();
     };
-  }, [id]);
+  }, [id, withAudio]);
   return (
     <>
       {error && (
@@ -56,7 +58,7 @@ function Stream({ id }: { id: string }) {
       )}
       <video
         ref={video}
-        muted
+        muted={!withAudio}
         playsInline
         autoPlay
         controls
@@ -71,8 +73,10 @@ export function VideoArchive() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState("");
+  const [kind, setKind] = useState<"all" | "test" | "interview">("all");
   const [playbackError, setPlaybackError] = useState("");
-  const current = rows.find((row) => row.id === selected);
+  const visible = kind === "all" ? rows : rows.filter(row => (row.kind ?? "test") === kind);
+  const current = visible.find(row => row.id === selected);
   const videoUrl = (id: string, action: "download" | "play") =>
     "/api/video/" +
     id +
@@ -135,7 +139,18 @@ export function VideoArchive() {
     new Date(value).toLocaleString(locale === "ru" ? "ru-KZ" : "kk-KZ");
   return (
     <div className="stack">
-      <h1>{t("Видеозаписи тестов", "Тест бейнежазбалары")}</h1>
+      <h1>{t("Видеозаписи", "Бейнежазбалар")}</h1>
+      <div className="row">
+        <Button variant={kind === "all" ? "primary" : "secondary"} aria-pressed={kind === "all"} onClick={() => setKind("all")}>
+          {t("Все", "Барлығы")}
+        </Button>
+        <Button variant={kind === "test" ? "primary" : "secondary"} aria-pressed={kind === "test"} onClick={() => setKind("test")}>
+          {t("Тесты", "Тесттер")}
+        </Button>
+        <Button variant={kind === "interview" ? "primary" : "secondary"} aria-pressed={kind === "interview"} onClick={() => setKind("interview")}>
+          {t("Интервью", "Сұхбат")}
+        </Button>
+      </div>
       {error && <p role="alert">{error}</p>}
       {current && (
         <section className="panel stack">
@@ -143,7 +158,7 @@ export function VideoArchive() {
             {current.name} · {loc(current.test)}
           </h2>
           {current.state === "recording" ? (
-            <Stream key={current.id} id={current.id} />
+            <Stream key={current.id} id={current.id} withAudio={current.kind === "interview"} />
           ) : (
             <>
               <video
@@ -152,7 +167,7 @@ export function VideoArchive() {
                 controls
                 autoPlay
                 playsInline
-                aria-label={t("Запись теста", "Тест жазбасы")}
+                aria-label={loc(current.test)}
                 style={{ width: "100%", maxWidth: 640, background: "#142631" }}
                 onError={() =>
                   setPlaybackError(
@@ -174,11 +189,11 @@ export function VideoArchive() {
       <section className="panel">
         {loading ? (
           <p>{t("Загрузка…", "Жүктелуде…")}</p>
-        ) : !rows.length ? (
+        ) : !visible.length ? (
           <p>
             {t(
-              "В этой кампании пока нет видеозаписей.",
-              "Бұл науқанда әзірге бейнежазбалар жоқ.",
+              "В этой категории пока нет видеозаписей.",
+              "Бұл санатта әзірге бейнежазбалар жоқ.",
             )}
           </p>
         ) : (
@@ -188,7 +203,7 @@ export function VideoArchive() {
                 <tr>
                   {[
                     t("Участник", "Қатысушы"),
-                    t("Тест", "Тест"),
+                    t("Тест или интервью", "Тест немесе сұхбат"),
                     t("Начало", "Басталуы"),
                     t("Хранится до", "Сақтау мерзімі"),
                     t("Видео", "Бейне"),
@@ -198,7 +213,7 @@ export function VideoArchive() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {visible.map((r) => (
                   <tr key={r.id}>
                     <td>{r.name}</td>
                     <td>{loc(r.test)}</td>

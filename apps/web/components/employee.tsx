@@ -8,6 +8,7 @@ export { TestRunner } from "./test-runner";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { AssessmentComplete } from "./assessment-complete";
+import { InterviewInvitation } from "./interview";
 import {
   ArrowRight,
   CheckCircle2,
@@ -182,6 +183,7 @@ export function EmployeeHome({ catalog = false }: { catalog?: boolean }) {
           </select>
         </div>
       )}
+      <InterviewInvitation />
       <LoadState loading={loading} error={error}>
         {me.organization.purpose === "pilot" && (
           <div className="notice info mb">

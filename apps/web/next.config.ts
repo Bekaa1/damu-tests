@@ -17,6 +17,13 @@ const config: NextConfig = {
           },
         ],
       },
+      {
+        source: "/interview/:id",
+        headers: [{
+          key: "Permissions-Policy",
+          value: "camera=(self), microphone=(self), geolocation=()",
+        }],
+      },
     ];
   },
   async rewrites() {
