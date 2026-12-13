@@ -25,7 +25,7 @@ import { hasInterviewParts, interviewManifestSchema, readInterviewPart, stageInt
 import { z } from "zod";
 import type { Context } from "./access";
 import { db, audit, json } from "./db";
-import { ownInterview } from "./interviews";
+import { interviewQuestionSetForRound, ownInterview } from "./interviews";
 import {
   interviewConsentText,
   interviewConsentVersion,
@@ -34,9 +34,11 @@ import {
   interviewMaxBufferedBytes,
   interviewMaxChunks,
   interviewMaxSegments,
+  interviewQuestionsChanged,
   interviewRemainingSeconds,
   interviewTitle,
   openVideoStates as openStates,
+  originalInterviewQuestionsVersion,
 } from "../../../packages/core/interview";
 import {
   videoConsentText,
@@ -187,11 +189,12 @@ export async function openCamera(ctx: Context, attemptId: string) {
 }
 
 export async function openInterviewCamera(ctx: Context, id: string, input: unknown) {
-  const { locale, browserDraft } = z.object({
+  const { locale, browserDraft, questionsVersion } = z.object({
     accepted: z.literal(true),
     version: z.literal(interviewConsentVersion),
     locale: z.enum(["ru", "kk"]),
     browserDraft: z.uuid().optional(),
+    questionsVersion: z.number().int().positive().default(originalInterviewQuestionsVersion),
   }).parse(input);
   const assignment = await ownInterview(ctx, id);
   if (assignment.campaign.status !== "active")
@@ -202,15 +205,23 @@ export async function openInterviewCamera(ctx: Context, id: string, input: unkno
       completedAt: Date | null; consentVersion: string | null; round: number;
     }[]>`SELECT "completedAt", "consentVersion", "round" FROM interview_assignments WHERE id = ${id} FOR UPDATE`;
     if (!current || current.completedAt) throw new ConflictException("Интервью завершено");
-    if (browserDraft) {
-      const draft = await tx.videoSession.findFirst({
+    const draft = browserDraft
+      ? await tx.videoSession.findFirst({
         where: { id: browserDraft, interviewAssignmentId: id, interviewRound: current.round, browserCapture: true },
-      });
-      if (draft) {
-        if (draft.state !== "recording" || !draft.expiresAt || draft.expiresAt <= new Date())
-          throw new ConflictException("Запись уже закрыта");
-        return draft;
-      }
+      })
+      : null;
+    const recording = draft ?? await tx.videoSession.findFirst({
+      where: { interviewAssignmentId: id },
+      orderBy: { createdAt: "desc" },
+      select: { interviewRound: true, interviewQuestionsVersion: true },
+    });
+    const questionSet = interviewQuestionSetForRound(current.round, recording);
+    if (questionSet.version !== questionsVersion)
+      throw new ConflictException(interviewQuestionsChanged[locale]);
+    if (draft) {
+      if (draft.state !== "recording" || !draft.expiresAt || draft.expiresAt <= new Date())
+        throw new ConflictException("Запись уже закрыта");
+      return draft;
     }
     if (await tx.videoSession.count({
       where: { interviewAssignmentId: id, state: { in: [...openStates, "processing", "conversion_failed"] } },
@@ -234,6 +245,7 @@ export async function openInterviewCamera(ctx: Context, id: string, input: unkno
       data: {
         interviewAssignmentId: id,
         interviewRound: current.round,
+        interviewQuestionsVersion: questionSet.version,
         organizationId: assignment.organizationId,
         membershipId: assignment.membershipId,
         campaignId: assignment.campaignId,

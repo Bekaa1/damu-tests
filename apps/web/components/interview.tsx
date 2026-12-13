@@ -12,6 +12,7 @@ type Assignment = { id: string; status: InterviewStatus };
 type Details = Assignment & {
   active: boolean;
   consentVersion: string;
+  questionsVersion: number;
   questions: Record<Language, string[]>;
   instructions: Record<Language, string[]>;
   minimumSeconds: number;

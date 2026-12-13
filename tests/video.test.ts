@@ -8,11 +8,14 @@ import { EgressClient, EgressStatus, RoomServiceClient, TrackSource, TrackType }
 import {
   adminSessions,
   finishInterview,
+  openInterviewCamera,
   reconcileVideos,
   recordingFile,
   requireRecording,
 } from "../apps/api/src/video";
 import type { Context } from "../apps/api/src/access";
+import { interviewDetails } from "../apps/api/src/interviews";
+import { interviewConsentVersion, interviewQuestionsChanged } from "../packages/core/interview";
 import { videoExpiry } from "../packages/core/video-policy";
 import { requiresCamera } from "../apps/api/src/video-scope";
 import { db } from "../apps/api/src/db";
@@ -36,6 +39,50 @@ function user(role: string, org = "fund"): Context {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.resetAllMocks();
+});
+
+describe("interview question sets", () => {
+  it.each([
+    { round: 1, recording: undefined, version: 2, count: 18, pace: "2 минуты" },
+    { round: 1, recording: { interviewRound: 1, interviewQuestionsVersion: 1 }, version: 1, count: 9, pace: "3–4 минуты" },
+    { round: 2, recording: { interviewRound: 1, interviewQuestionsVersion: 1 }, version: 2, count: 18, pace: "2 минуты" },
+  ])("returns $count questions in round $round with set $version", async ({ round, recording, version, count, pace }) => {
+    vi.stubEnv("VIDEO_ORGANIZATION_ID", "fund");
+    vi.stubEnv("VIDEO_CAMPAIGN_ID", "campaign");
+    vi.mocked(db.interviewAssignment.findFirst).mockResolvedValue({
+      round, completedAt: null, campaign: { status: "active" },
+      videoSessions: recording ? [{ state: "recording", ...recording }] : [],
+    } as never);
+
+    const details = await interviewDetails(user("employee"), "interview");
+    expect(details.questionsVersion).toBe(version);
+    expect(details.questions.ru).toHaveLength(count);
+    expect(details.questions.kk).toHaveLength(count);
+    expect(details.instructions.ru).toEqual(expect.arrayContaining([expect.stringContaining(pace)]));
+    expect(details.minimumSeconds).toBe(1800);
+  });
+
+  it("rejects a stale list before opening a recording with the new question set", async () => {
+    vi.stubEnv("VIDEO_ORGANIZATION_ID", "fund");
+    vi.stubEnv("VIDEO_CAMPAIGN_ID", "campaign");
+    vi.stubEnv("LIVEKIT_API_KEY", "test");
+    vi.stubEnv("LIVEKIT_API_SECRET", "test-only-credential");
+    vi.stubEnv("LIVEKIT_URL", "http://localhost:7880");
+    vi.stubEnv("LIVEKIT_PUBLIC_URL", "ws://localhost:7880");
+    vi.mocked(db.interviewAssignment.findFirst).mockResolvedValue({ campaign: { status: "active" } } as never);
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ round: 1, completedAt: null }]),
+      videoSession: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn() },
+    };
+    vi.mocked(db.$transaction).mockImplementationOnce(async (callback) => (
+      callback(tx as unknown as Parameters<typeof callback>[0])
+    ));
+
+    await expect(openInterviewCamera(user("employee"), "interview", {
+      accepted: true, locale: "ru", version: interviewConsentVersion,
+    })).rejects.toMatchObject({ status: 409, message: interviewQuestionsChanged.ru });
+    expect(tx.videoSession.create).not.toHaveBeenCalled();
+  });
 });
 
 it.each([

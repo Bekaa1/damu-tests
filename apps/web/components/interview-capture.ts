@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Room } from "livekit-client";
 import {
-  interviewChunkBytes, interviewMaxSegments, interviewOfflinePauseMs,
+  interviewChunkBytes, interviewMaxSegments, interviewOfflinePauseMs, interviewQuestionsChanged,
 } from "../../../packages/core/interview";
 import { api, useApp } from "./ui";
 import {
@@ -20,6 +20,7 @@ type Assignment = {
   id: string;
   status: Exclude<InterviewPhase, "paused">;
   consentVersion: string;
+  questionsVersion: number;
   minimumSeconds: number;
 };
 type Access = { id: string; url: string; token: string };
@@ -141,7 +142,7 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
 
   function register(id: string) {
     return request<Access>("/interviews/" + assignment.id + "/camera", {
-      accepted: true, locale, version: assignment.consentVersion, browserDraft: id,
+      accepted: true, locale, version: assignment.consentVersion, questionsVersion: assignment.questionsVersion, browserDraft: id,
     });
   }
 
@@ -365,7 +366,9 @@ export function useInterviewCapture(assignment: Assignment, video: RefObject<HTM
       capture.current = null;
       const name = error instanceof Error ? error.name : "";
       change(previous === "paused" ? "paused" : assignment.status === "interrupted" ? "interrupted" : "assigned");
-      const message = name === "NotAllowedError"
+      const message = error instanceof Error && error.message === interviewQuestionsChanged[locale]
+        ? error.message
+        : name === "NotAllowedError"
         ? t("Разрешите доступ к камере и микрофону.", "Камера мен микрофонға рұқсат беріңіз.")
         : name === "NotFoundError" || name === "NotReadableError"
           ? t("Проверьте подключение камеры и микрофона.", "Камера мен микрофонның қосылуын тексеріңіз.")

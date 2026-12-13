@@ -3,9 +3,8 @@ import type { InterviewAssignment, Prisma, VideoSession } from "@prisma/client";
 import { z } from "zod";
 import {
   interviewConsentVersion,
-  interviewInstructions,
   interviewMinimumSeconds,
-  interviewQuestions,
+  interviewQuestionSet,
 } from "../../../packages/core/interview";
 import type { Context } from "./access";
 import { db, json } from "./db";
@@ -14,8 +13,15 @@ import { videoCampaign } from "./video-scope";
 const latestRecording = {
   orderBy: { createdAt: "desc" },
   take: 1,
-  select: { id: true, state: true, finishRequestedAt: true, interviewRound: true },
+  select: { id: true, state: true, finishRequestedAt: true, interviewRound: true, interviewQuestionsVersion: true },
 } satisfies Prisma.VideoSessionFindManyArgs;
+
+export function interviewQuestionSetForRound(
+  round: number,
+  recording?: Pick<VideoSession, "interviewRound" | "interviewQuestionsVersion"> | null,
+) {
+  return interviewQuestionSet((recording?.interviewRound ?? 1) === round ? recording?.interviewQuestionsVersion : undefined);
+}
 
 function interviewStatus(
   assignment: Pick<InterviewAssignment, "completedAt" | "round">,
@@ -83,13 +89,16 @@ export async function myInterview(ctx: Context, campaignId: string) {
 
 export async function interviewDetails(ctx: Context, id: string) {
   const assignment = await ownInterview(ctx, id);
+  const recording = assignment.videoSessions[0];
+  const questionSet = interviewQuestionSetForRound(assignment.round, recording);
   return {
     id,
-    status: interviewStatus(assignment, assignment.videoSessions[0]),
+    status: interviewStatus(assignment, recording),
     active: assignment.campaign.status === "active",
     consentVersion: interviewConsentVersion,
-    questions: interviewQuestions,
-    instructions: interviewInstructions,
+    questionsVersion: questionSet.version,
+    questions: questionSet.questions,
+    instructions: questionSet.instructions,
     minimumSeconds: interviewMinimumSeconds,
   };
 }
