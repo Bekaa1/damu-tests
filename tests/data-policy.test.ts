@@ -23,7 +23,6 @@ vi.mock("bullmq", () => ({
 }));
 import { AccessGuard, participant, requireRole } from "../apps/api/src/access";
 import * as retention from "../apps/api/src/pilot-retention";
-import { erasePersonalData } from "../apps/api/src/privacy";
 import { generateAi, queueAi, startAiWorker } from "../apps/api/src/ai";
 
 const old = "2026-11-30T10:15:30.123Z", now = new Date("2027-02-28T10:15:30.123Z");
@@ -254,11 +253,9 @@ describe("generalized erasure execution", () => {
     expect(fixture.db.aiReport.deleteMany).toHaveBeenCalledWith({ where: { organizationId: m.organizationId, id: { in: ["linked-ai"] } } });
     expect(fixture.db.finalReport.deleteMany).toHaveBeenCalledWith({ where: { organizationId: m.organizationId, id: { in: ["linked-final"] } } });
   });
-  it("manual erasure shares complete erasure and does not revoke another tenant's session", async () => {
+  it("server-side erasure removes organization records and preserves another tenant's session", async () => {
     const m = prepareErasure(true);
-    // Administrative reads are valid before expiry.
-    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
-    expect(await erasePersonalData({ org: m.organization, role: "admin", user: { id: "admin-user" } } as any, m.id, { confirmEmail: m.user.email })).toEqual({ ok: true });
+    expect(await retention.eraseParticipantData(m.organizationId, m.id, new Date("2026-12-01T00:00:00Z"))).toBe(true);
     expect(fixture.db.session.deleteMany).not.toHaveBeenCalled();
     expect(fixture.db.competencyConsensus.deleteMany).toHaveBeenCalled();
     expect(fixture.db.participantGroup.deleteMany).toHaveBeenCalled();

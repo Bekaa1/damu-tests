@@ -10,7 +10,6 @@ import {
 } from "./competencies";
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Download,
@@ -57,9 +56,6 @@ import { RetakeAction, AttemptHistory, InterviewRetakeAction } from "./retakes";
 import { displayAttemptStatus } from "../../../packages/core/assessment-policy";
 import { holdingReportProfile, HOLDING_SINGLE_CASE_NOTE_RU, HOLDING_PROFILE_UNAVAILABLE_RU } from "../../../packages/core/report-policy";
 export function Participant({ id }: { id: string }) {
-  const router = useRouter();
-  const [removeOpen, setRemoveOpen] = useState(false),
-    [confirmEmail, setConfirmEmail] = useState("");
   const { t, loc, campaign, me, notify } = useApp();
   const { data, loading, error, refresh } = useData<any>(
     campaign ? `/people/${id}?campaignId=${campaign}` : null,
@@ -122,29 +118,17 @@ export function Participant({ id }: { id: string }) {
                   </Button>
                 )}
                 {me.role !== "expert" && (
-                  <>
-                    <Button
-                      variant="ghost"
-                      onClick={() =>
-                        download(
-                          `/people/${id}/data`,
-                          "personal-data.json",
-                        ).catch((e) => notify(e.message, "error"))
-                      }
-                    >
-                      {t("Экспорт данных", "Деректерді экспорттау")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      onClick={() => setRemoveOpen(true)}
-                      aria-label={t(
-                        "Удалить данные сотрудника",
-                        "Қызметкер деректерін жою",
-                      )}
-                    >
-                      <Trash2 size={15} />
-                    </Button>
-                  </>
+                  <Button
+                    variant="ghost"
+                    onClick={() =>
+                      download(
+                        `/people/${id}/data`,
+                        "personal-data.json",
+                      ).catch((e) => notify(e.message, "error"))
+                    }
+                  >
+                    {t("Экспорт данных", "Деректерді экспорттау")}
+                  </Button>
                 )}
                 {data.reports[0] && (
                   <Button
@@ -190,53 +174,6 @@ export function Participant({ id }: { id: string }) {
                 </button>
               ))}
             </div>
-            {removeOpen && (
-              <Modal
-                title={t(
-                  "Удаление данных сотрудника",
-                  "Қызметкер деректерін жою",
-                )}
-                onClose={() => setRemoveOpen(false)}
-              >
-                <div className="modal-body form-stack">
-                  <p>
-                    {t(
-                      "Будут удалены ответы, результаты, отчёты и материалы сотрудника во всех кампаниях организации. Действие необратимо. Для подтверждения введите email сотрудника.",
-                      "Ұйымның барлық науқандарындағы қызметкердің жауаптары, нәтижелері, есептері мен материалдары жойылады. Әрекетті кері қайтару мүмкін емес. Растау үшін қызметкердің email мекенжайын енгізіңіз.",
-                    )}
-                  </p>
-                  <Field label="Email">
-                    <input
-                      type="email"
-                      value={confirmEmail}
-                      onChange={(e) => setConfirmEmail(e.target.value)}
-                    />
-                  </Field>
-                  <Button
-                    variant="danger"
-                    busy={busy}
-                    disabled={confirmEmail !== data.member.user.email}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        await api(`/people/${id}`, {
-                          method: "DELETE",
-                          body: JSON.stringify({ confirmEmail }),
-                        });
-                        notify(t("Данные удалены", "Деректер жойылды"));
-                        router.push("/people");
-                      } catch (e) {
-                        notify((e as Error).message, "error");
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    {t("Удалить данные", "Деректерді жою")}
-                  </Button>
-                </div>
-              </Modal>
-            )}
             {tab === "profile" && <HoldingParticipantProfile profileRow={data.member.profileRow} />}
             {tab === "results" && (
               <div className="stack">

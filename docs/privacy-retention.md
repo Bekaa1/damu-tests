@@ -33,7 +33,7 @@ General erasure exports in `apps/api/src/pilot-retention.ts`:
 - `eraseExpiredParticipant(id, now?)`
 - `sweepParticipantRetention(now?)` → `{deleted, failed}`
 - `startParticipantRetention()` → interval handle (startup sweep, then every minute; non-overlapping)
-- `eraseParticipantData(organizationId, id, now?)` for explicitly authorized administrative withdrawal
+- `eraseParticipantData(organizationId, id, now?)` for server-side, tenant-scoped erasure. The admin UI and HTTP API do not expose this operation.
 
 Legacy `pilotDeletionDate`, `pilotDataExpired`, `eraseExpiredPilotParticipant`, `sweepPilotRetention`, `startPilotRetention` remain compatible; purpose-sensitive pilot APIs are still **pilot-only**, not renamed general policies. `clearExpiredParticipantCache(storage, now?)` is the general browser-storage entry point; `clearExpiredPilotCache` remains the pilot compatibility wrapper.
 

@@ -1,9 +1,6 @@
-import { BadRequestException, ForbiddenException } from "@nestjs/common";
-import { z } from "zod";
 import { db } from "./db";
 import { withParticipantWriteFence } from "./participant-write";
 import { orgId, participant, requireRole, type Context } from "./access";
-import { eraseParticipantData } from "./pilot-retention";
 export async function exportPersonalData(ctx: Context, id: string) {
   requireRole(ctx, "admin");
   const organizationId = orgId(ctx);
@@ -90,32 +87,4 @@ export async function exportPersonalData(ctx: Context, id: string) {
     } });
     return exported;
   });
-}
-export async function erasePersonalData(
-  ctx: Context,
-  id: string,
-  input: unknown,
-) {
-  requireRole(ctx, "admin");
-  const { confirmEmail } = z.object({ confirmEmail: z.email() }).parse(input);
-  const organizationId = orgId(ctx),
-    member = await participant(ctx, id);
-  const user = await db.user.findUniqueOrThrow({
-    where: { id: member.userId },
-  });
-  if (
-    member.role !== "employee" ||
-    user.platformAdmin ||
-    user.id === ctx.user.id
-  )
-    throw new ForbiddenException(
-      "Удаление доступно только для учётной записи сотрудника",
-    );
-  if (confirmEmail.toLowerCase() !== user.email.toLowerCase())
-    throw new BadRequestException("Email подтверждения не совпадает");
-  // Shared tenant-scoped path handles report snapshots, file references, audit
-  // PII and SQL cascades. Never revoke a shared user's global sessions here.
-  const erased = await eraseParticipantData(organizationId, id);
-  if (!erased) throw new ForbiddenException("Участник недоступен для удаления");
-  return { ok: true };
 }
