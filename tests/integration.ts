@@ -525,7 +525,7 @@ try {
   pass("Personal data export excludes credentials and respects role checks");
   await admin.post("/people/member-owner/reset-password", {}, 403);
   const disposable = await admin.post("/people", {
-    name: "Удаляемый Участник",
+    name: "Тестовый Участник",
     email: "qa-delete-" + suffix + "@example.test",
     unit: "Тест",
   });
@@ -536,20 +536,12 @@ try {
   await admin.request(
     "/people/" + disposable.id,
     "DELETE",
-    { confirmEmail: "wrong@example.test" },
-    400,
+    { confirmEmail: disposable.user.email },
+    404,
   );
-  await admin.request("/people/" + disposable.id, "DELETE", {
-    confirmEmail: disposable.user.email,
-  });
-  assert.equal(
-    await db.membership.findUnique({ where: { id: disposable.id } }),
-    null,
-  );
-  assert.equal(await db.generatedReport.findUnique({ where: { id: teamWithDisposable.id } }), null);
-  pass(
-    "Personal data deletion requires exact confirmation and removes the employee",
-  );
+  assert(await db.membership.findUnique({ where: { id: disposable.id } }));
+  assert(await db.generatedReport.findUnique({ where: { id: teamWithDisposable.id } }));
+  pass("Employee data deletion is unavailable to administrators");
   if (process.env.TEST_PDF === "true") {
     await mkdir("artifacts", { recursive: true });
     const pdf = Buffer.from(

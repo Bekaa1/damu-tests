@@ -29,7 +29,6 @@ import {
   Get,
   Post,
   Patch,
-  Delete,
   Body,
   Param,
   Query,
@@ -48,7 +47,7 @@ import { resolve } from "node:path";
 import { db, audit, json } from "./db";
 import { auth } from "./auth";
 import { setInitialPassword } from "./password-setup";
-import { exportPersonalData, erasePersonalData } from "./privacy";
+import { exportPersonalData } from "./privacy";
 import { encryptSecret, openRouterKey } from "./secrets";
 import {
   AccessGuard,
@@ -414,13 +413,6 @@ export class AppController {
       .type("application/json")
       .attachment("assessflow-personal-data.json")
       .send(JSON.stringify(await exportPersonalData(req.ctx, id), null, 2));
-  }
-  @Delete("people/:id") async erase(
-    @Req() req: AuthRequest,
-    @Param("id") id: string,
-    @Body() body: unknown,
-  ) {
-    return erasePersonalData(req.ctx, id, body);
   }
   @Get("people/:id") details(
     @Req() req: AuthRequest,
