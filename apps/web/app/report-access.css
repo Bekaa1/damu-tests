@@ -96,3 +96,16 @@
   .edition-paper p { font-size: 16px; }
   .edition-row time { width: 100%; }
 }
+
+.fund-import { margin-bottom: 20px; min-width: 0; }
+.fund-import summary { list-style: none; display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; color: var(--teal); }
+.fund-import summary::after { content: "+"; margin-left: auto; font-size: 22px; }
+.fund-import[open] summary::after { content: "−"; }
+.fund-import .edition-actions { align-items: end; }
+.fund-import .edition-actions label { min-width: 0; }
+.fund-import .fund-picker { position: relative; max-width: 100%; }
+.fund-import .fund-picker span { display: block; max-width: 420px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 6px; padding: 9px 14px; border: 1px solid #cdd9df; border-radius: 7px; color: var(--teal); }
+.fund-import .fund-picker input[type="file"] { position: absolute; cursor: pointer; inset: 0; opacity: 0; height: 100%; margin: 0; }
+.fund-import .fund-picker:focus-within span { outline: 2px solid var(--teal); outline-offset: 2px; }
+.fund-import .fund-result { border-left: 3px solid #3b8077; padding-left: 16px; }
+.fund-import p[role="alert"] { color: #a12f26; }

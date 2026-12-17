@@ -16,6 +16,7 @@ export type TeamDecisionView = {
   revision: number;
   rule?: DecisionRule;
   hidePersonality: boolean;
+  hideMotivation?: boolean;
   inScope: boolean;
 };
 
@@ -38,7 +39,8 @@ export function suppressedResult(person: Subject, result: Subject["results"][num
       person.teamDecision &&
         (result.score.excluded ||
           result.score.validity?.eligible === false ||
-          (person.teamDecision.hidePersonality && result.testId === "personality")),
+          (person.teamDecision.hidePersonality && result.testId === "personality") ||
+          (person.teamDecision.hideMotivation && result.testId === "motivation")),
     )
   );
 }

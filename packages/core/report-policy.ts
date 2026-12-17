@@ -235,7 +235,7 @@ export function motivationProfile(
   language: ReportLanguage,
 ) {
   const result = person.results.find(
-    (r) => r.testId === "motivation" && r.score && !r.score.reviewRequired,
+    (r) => r.testId === "motivation" && r.score && !r.score.reviewRequired && !person.teamDecision?.hideMotivation,
   );
   const profile = result?.score.motivation?.profile || {};
   const scales = Object.entries(result?.score.scales || {}).map(

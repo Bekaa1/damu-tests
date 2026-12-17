@@ -11,8 +11,26 @@ export const editorialFields = {
 export type EditionText = Record<keyof typeof editorialFields, string>;
 export const blankText: EditionText = { conclusion: "", recommendations: "", risks: "", manager: "" };
 
-export type ReportSection = { heading: string; lines: string[] };
+export type FundBar = {
+  label: string;
+  value: number | null;
+  max: number;
+  benchmark: number | null;
+  caption: string;
+  reference: string;
+};
+export type ReportSection = {
+  heading: string;
+  lines: string[];
+  chapter?: string;
+  startPage?: boolean;
+  note?: string;
+  table?: { columns: string[]; rows: string[][] };
+  bars?: FundBar[];
+  matrix?: { cells: string[]; active?: number };
+};
 export type ReportDocument = {
+  format?: "fund-person" | "fund-team";
   title: string;
   subtitle: string;
   sections: ReportSection[];
@@ -38,6 +56,7 @@ export type ReviewEdition = {
   supersededAt: string | null;
 };
 export type ReviewerData = {
+  fundRevision?: number;
   people: {
     id: string;
     name: string;
@@ -60,6 +79,20 @@ export type ReviewerData = {
     decidedAt: string | null;
   }[];
   editions: ReviewEdition[];
+};
+export type ImportSummary = {
+  fingerprint: string;
+  matched: number;
+  changed: number;
+  edits: number;
+  teamChanges: number;
+  targets: number;
+  individual: number;
+  team: boolean;
+  missingScores: number;
+  missingKpi: number;
+  missingProfiles: number;
+  completed: number;
 };
 export type ReportRights = {
   individual: boolean;

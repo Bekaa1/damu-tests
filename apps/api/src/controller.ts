@@ -841,7 +841,7 @@ export class AppController {
     @Param("id") id: string,
   ) {
     requireRole(req.ctx, "superadmin");
-    return db.testVersion.findUnique({
+    const version = await db.testVersion.findUnique({
       where: { id },
       include: {
         test: true,
@@ -852,6 +852,12 @@ export class AppController {
         keys: { orderBy: { createdAt: "desc" } },
       },
     });
+    if (version?.keys.length) {
+      await audit(null, req.ctx.user.id, "scoring.keys_viewed", version.id, {
+        testId: version.testId, keyIds: version.keys.map(key => key.id)
+      });
+    }
+    return version;
   }
   @Post("platform/tests/import") async importTest(
     @Req() req: AuthRequest,

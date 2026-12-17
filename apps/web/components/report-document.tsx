@@ -1,4 +1,6 @@
 "use client";
+import { FundDocument } from "../../../packages/core/fund-document";
+import { fundCss } from "../../../packages/core/fund-css";
 import {
   editorialFields,
   type EditionText,
@@ -15,6 +17,13 @@ export const reportDate = (value: string, clock = false) =>
   });
 
 export function ReadingView({ document }: { document: ReportDocument }) {
+  if (document.format)
+    return (
+      <>
+        <style>{fundCss}</style>
+        <FundDocument document={document} />
+      </>
+    );
   return (
     <article className="edition-paper">
       <header>

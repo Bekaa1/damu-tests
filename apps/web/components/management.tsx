@@ -56,7 +56,8 @@ import { RetakeAction, AttemptHistory, InterviewRetakeAction } from "./retakes";
 import { displayAttemptStatus } from "../../../packages/core/assessment-policy";
 import { holdingReportProfile, HOLDING_SINGLE_CASE_NOTE_RU, HOLDING_PROFILE_UNAVAILABLE_RU } from "../../../packages/core/report-policy";
 export function Participant({ id }: { id: string }) {
-  const { t, loc, campaign, me, notify } = useApp();
+  const { t, loc, campaign, campaigns, me, notify } = useApp();
+  const manualReview = campaigns.some(c => c.id === campaign && c.manualReview);
   const { data, loading, error, refresh } = useData<any>(
     campaign ? `/people/${id}?campaignId=${campaign}` : null,
   );
@@ -216,6 +217,14 @@ export function Participant({ id }: { id: string }) {
                               "Нәтижелер тест аяқталғаннан кейін көрсетіледі.",
                             )}
                           </p>
+                        ) : manualReview && a.testVersion.testId === "situations" ? (
+                          <div>
+                            <strong style={{fontSize:26}}>{s.total} / {s.maximum}</strong>
+                            <p className="text-small text-muted">{t(
+                              "Число совпадений. Это справочный результат, он не входит в балл компетенций.",
+                              "Сәйкестіктер саны. Бұл анықтамалық нәтиже құзыреттердің балына қосылмайды.",
+                            )}</p>
+                          </div>
                         ) : s.scales ? (
                           <>
                             <div className="score-list" style={{ padding: 0 }}>
@@ -230,7 +239,7 @@ export function Participant({ id }: { id: string }) {
                                     <span>{loc(v.name)}</span>
                                     <Progress
                                       value={
-                                        ((v.mean - v.min) / (v.max - v.min)) *
+                                        (v.mean / v.max) *
                                         100
                                       }
                                     />
@@ -256,8 +265,7 @@ export function Participant({ id }: { id: string }) {
                                         <span>{loc(v.name)}</span>
                                         <Progress
                                           value={
-                                            ((v.mean - v.min) /
-                                              (v.max - v.min)) *
+                                            (v.mean / v.max) *
                                             100
                                           }
                                         />

@@ -48,6 +48,7 @@ export function excludedNormResult(r: NormResult) {
 }
 export function normValues(r: NormResult) {
   if (r.testId === "personality" && r.teamDecision?.hidePersonality) return [];
+  if (r.testId === "motivation" && r.teamDecision?.hideMotivation) return [];
   if (!r.score || r.score.reviewRequired) return [];
   if (r.score.scales)
     return Object.entries(r.score.scales).flatMap(([id, s]: [string, any]) => {
@@ -151,7 +152,8 @@ export function attachFrozenNorm(
   const score = JSON.parse(JSON.stringify(r.score));
   delete score.cohortPercentile;
   const unusable = excludedNormResult(r) || Boolean(r.teamDecision &&
-    (r.score.reviewRequired || (r.testId === "personality" && r.teamDecision.hidePersonality)));
+    (r.score.reviewRequired || (r.testId === "personality" && r.teamDecision.hidePersonality) ||
+      (r.testId === "motivation" && r.teamDecision.hideMotivation)));
   if (score.scales)
     for (const s of Object.values(score.scales) as any[]) {
       delete s.cohortPercentile;

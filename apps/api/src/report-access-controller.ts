@@ -2,7 +2,15 @@ import { Controller, Get, Param, Post, Body, Req, Res, UseGuards } from "@nestjs
 import type { Response } from "express";
 import { AccessGuard, type AuthRequest } from "./access";
 import { grantOverview, configureWorkflow, setGrant, revokeGrant } from "./report-grants";
-import { newEdition, advanceEdition, reviewerPreview, reviewOverview, saveDecision } from "./report-review";
+import {
+  newEdition,
+  advanceEdition,
+  reviewerPreview,
+  reviewerPdf,
+  reviewOverview,
+  saveDecision,
+} from "./report-review";
+import { importFund } from "./fund-workflow";
 import { deliverPublication, publicList } from "./client-reports";
 
 @Controller("api")
@@ -27,6 +35,22 @@ export class ReportAccessController {
   @Get("report-review/:campaign")
   review(@Req() req: AuthRequest, @Param("campaign") id: string) {
     return reviewOverview(req.ctx, id);
+  }
+  @Post("report-review/:campaign/fund")
+  fund(@Req() req: AuthRequest, @Param("campaign") id: string, @Body() data: unknown) {
+    return importFund(req.ctx, id, data);
+  }
+  @Get("report-review/:campaign/editions/:edition/pdf")
+  async internalPdf(
+    @Req() req: AuthRequest,
+    @Param("campaign") id: string,
+    @Param("edition") edition: string,
+    @Res() res: Response,
+  ) {
+    const { bytes, filename } = await reviewerPdf(req.ctx, id, edition);
+    res.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + encodeURIComponent(filename));
+    res.setHeader("Cache-Control", "private, no-store");
+    res.type("application/pdf").send(bytes);
   }
   @Post("report-review/:campaign/decisions/:member")
   decision(

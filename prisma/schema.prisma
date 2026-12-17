@@ -107,6 +107,7 @@ model OrganizationUnit {
 model Membership {
   reviewedCampaigns ReportWorkflow[]
   teamDecisions TeamDecision[]
+  fundEntries FundEntry[]
   reportGrants ReportGrant[]
   interviews InterviewAssignment[]
   testSchedules ParticipantSchedule[]
@@ -459,6 +460,9 @@ model ReportWorkflow {
   campaignId String @id
   organizationId String
   reviewerId String
+  fundSettings Json?
+  fundRevision Int @default(0)
+  fundEntries FundEntry[]
   createdAt DateTime @default(now())
   campaign Campaign @relation(fields:[campaignId,organizationId],references:[id,organizationId],onDelete:Cascade)
   reviewer Membership @relation(fields:[reviewerId,organizationId],references:[id,organizationId],onDelete:Restrict)
@@ -467,6 +471,20 @@ model ReportWorkflow {
   editions ReportEdition[]
   @@unique([campaignId,organizationId])
   @@map("report_workflows")
+}
+
+model FundEntry {
+  campaignId String
+  organizationId String
+  membershipId String
+  workflow ReportWorkflow @relation(fields:[campaignId,organizationId],references:[campaignId,organizationId],onDelete:Cascade)
+  member Membership @relation(fields:[membershipId,organizationId],references:[id,organizationId],onDelete:Cascade)
+  rosterBlock String?
+  writtenAt DateTime?
+  fields Json
+  updatedAt DateTime @updatedAt
+  @@id([campaignId,membershipId])
+  @@map("fund_entries")
 }
 
 model TeamDecision {
@@ -479,6 +497,7 @@ model TeamDecision {
   excluded Boolean
   rule String
   hidePersonality Boolean @default(false)
+  hideMotivation Boolean @default(false)
   reason String
   decidedBy String
   revision Int @default(1)

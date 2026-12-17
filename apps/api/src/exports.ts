@@ -228,7 +228,7 @@ export async function renderPdf(
       displayHeaderFooter: true,
       margin: { top: "17mm", bottom: "18mm", left: "18mm", right: "18mm" },
       headerTemplate: "<div></div>",
-      footerTemplate: `<div style="font-size:8px;color:#85949c;padding:0 18mm;width:100%;display:flex;justify-content:space-between"><span>AssessFlow · ${esc(label)}</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>`,
+        footerTemplate: `<div style="font-size:${html.startsWith('<article class="fund-doc"')?"10.5pt":"8px"};color:#516b74;padding:0 18mm;width:100%;display:flex;justify-content:space-between"><span>AssessFlow · ${esc(label)}</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>`,
     });
   } finally {
     await browser.close();

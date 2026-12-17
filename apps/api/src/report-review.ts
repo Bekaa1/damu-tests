@@ -15,7 +15,16 @@ import { digest, evidenceKey } from "./report-evidence";
 import { listPeople } from "./people";
 import { withParticipantWriteFence } from "./participant-write";
 import { assertReportSubjectsAvailable } from "./report-subject";
-import { buildPublication, projectDocument, textInput } from "./publication-document";
+import {
+  buildPublication,
+  projectDocument,
+  textInput,
+  publicationCss,
+  publicationHtml,
+  fileName,
+} from "./publication-document";
+import { renderPdf } from "./exports";
+import { fundIds, saveFundEdition, requireCurrentFundEdition } from "./fund-workflow";
 
 type Tx = Prisma.TransactionClient;
 export const unavailable = () => new ForbiddenException("Нет доступа к этому отчёту");
@@ -88,6 +97,7 @@ const editionInfo = {
 } as const;
 
 export async function reviewOverview(ctx: Context, campaignId: string) {
+  const workflow = await reviewer(ctx, campaignId);
   const people = await roster(ctx, campaignId, null);
   const ids = new Set(people.map((p) => p.id));
   const where = { campaignId, organizationId: orgId(ctx) };
@@ -100,6 +110,7 @@ export async function reviewOverview(ctx: Context, campaignId: string) {
     orderBy: { version: "desc" },
   });
   return {
+    ...(workflow.fundSettings ? { fundRevision: workflow.fundRevision } : {}),
     people: people.map((p) => {
       const current = p.teamDecision!.state !== "pending" ? decisions.get(p.id) : undefined;
       return {
@@ -125,6 +136,7 @@ const decisionInput = z
   .object({
     excluded: z.boolean(),
     hidePersonality: z.boolean(),
+    hideMotivation: z.boolean().optional(),
     rule: z.enum(
       Object.keys(decisionRules) as [keyof typeof decisionRules, ...(keyof typeof decisionRules)[]],
     ),
@@ -207,6 +219,8 @@ export async function newEdition(ctx: Context, campaignId: string, input: unknow
   const data = editionInput.parse(input);
   const organizationId = orgId(ctx),
     member = data.membershipId;
+  const flow = await reviewer(ctx, campaignId);
+  if (flow.fundSettings) return saveFundEdition(ctx, campaignId, member, data.text, data.previousVersion);
   const initial = await roster(ctx, campaignId, member);
   const ids = initial.map((p) => p.id);
   if (
@@ -216,6 +230,7 @@ export async function newEdition(ctx: Context, campaignId: string, input: unknow
     throw new BadRequestException("Для командного отчёта нужны минимум пять завершивших участников");
   return withParticipantWriteFence(organizationId, ids, async (tx) => {
     await lockWorkflow(tx, ctx, campaignId);
+    if ((await reviewer(ctx, campaignId, tx)).fundSettings) throw stale();
     const { snapshot, sourceHash, ids: lockedIds } = await source(ctx, campaignId, member, tx);
     if (digest(ids) !== digest(lockedIds)) throw stale();
     const scope = { campaignId, organizationId, subjectKey: subjectKey(member) };
@@ -257,13 +272,41 @@ export async function reviewerPreview(ctx: Context, campaignId: string, id: stri
   return projectDocument(row.document, { manager: true, risks: true });
 }
 
+export async function reviewerPdf(ctx: Context, campaignId: string, id: string) {
+  const original = await findEdition(ctx, campaignId, id);
+  const doc = await reviewerPreview(ctx, campaignId, id);
+  const label = (original.approvedAt ? "" : "Черновик · ") + doc.title;
+  const bytes = await renderPdf(
+    publicationHtml(doc, original.version, original.approvedAt),
+    label,
+    "ru",
+    publicationCss,
+  );
+  return withParticipantWriteFence(orgId(ctx), original.participantIds, async (tx) => {
+    await lockWorkflow(tx, ctx, campaignId);
+    const row = await findEdition(ctx, campaignId, id, tx);
+    const ids = new Set((await roster(ctx, campaignId, keyOf(row.subjectKey), tx)).map((p) => p.id));
+    if (!isDeepStrictEqual(original, row) || !row.participantIds.every((id) => ids.has(id))) throw stale();
+    const filename =
+      (row.approvedAt ? "" : "Черновик - ") +
+      fileName(ctx.org!.name, doc.title, row.subjectKey === "team", row.approvedAt ?? row.createdAt);
+    await logReport(tx, ctx, "review_downloaded", campaignId, id, {
+      version: row.version,
+      status: row.status,
+    });
+    return { filename, bytes };
+  });
+}
+
 export async function advanceEdition(ctx: Context, campaignId: string, id: string, input: unknown) {
   const { action } = z
     .object({ action: z.enum(["submit", "approve"]) })
     .strict()
     .parse(input);
   const discovered = await findEdition(ctx, campaignId, id);
-  return withParticipantWriteFence(orgId(ctx), discovered.participantIds, async (tx) => {
+  const fund = !!(await reviewer(ctx, campaignId)).fundSettings;
+  const lockedIds = fund ? await fundIds(ctx, campaignId) : discovered.participantIds;
+  return withParticipantWriteFence(orgId(ctx), lockedIds, async (tx) => {
     await lockWorkflow(tx, ctx, campaignId);
     const row = await findEdition(ctx, campaignId, id, tx);
     const approve = action === "approve";
@@ -275,15 +318,20 @@ export async function advanceEdition(ctx: Context, campaignId: string, id: strin
       }))
     )
       throw stale();
-    const member = keyOf(row.subjectKey);
-    const { sourceHash, ids, snapshot } = await source(ctx, campaignId, member, tx);
-    if (sourceHash !== row.sourceHash || digest(ids) !== digest(row.participantIds))
-      throw new ConflictException(
-        "Изменились результаты, состав группы или решение эксперта. Создайте новую версию.",
-      );
-    const document = projectDocument(row.document, { manager: true, risks: true });
-    if (!isDeepStrictEqual(buildPublication(snapshot, !member, textInput.parse(document.text)), document))
-      throw stale();
+    if (!!(await reviewer(ctx, campaignId, tx)).fundSettings !== fund) throw stale();
+    if (fund) {
+      await requireCurrentFundEdition(ctx, row, tx, lockedIds);
+    } else {
+      const member = keyOf(row.subjectKey);
+      const { sourceHash, ids, snapshot } = await source(ctx, campaignId, member, tx);
+      if (sourceHash !== row.sourceHash || digest(ids) !== digest(row.participantIds))
+        throw new ConflictException(
+          "Изменились результаты, состав группы или решение эксперта. Создайте новую версию.",
+        );
+      const document = projectDocument(row.document, { manager: true, risks: true });
+      if (!isDeepStrictEqual(buildPublication(snapshot, !member, textInput.parse(document.text)), document))
+        throw stale();
+    }
     const now = new Date();
     if (approve)
       await tx.reportEdition.updateMany({

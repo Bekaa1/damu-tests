@@ -27,6 +27,7 @@ export function decisionView(
     revision: previous?.revision || 0,
     rule: current?.rule as DecisionRule | undefined,
     hidePersonality: current?.hidePersonality ?? false,
+    hideMotivation: current?.hideMotivation ?? false,
     inScope,
   };
 }

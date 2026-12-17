@@ -1,5 +1,9 @@
 import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import { z } from "zod";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { FundDocument } from "../../../packages/core/fund-document";
+import { fundCss } from "../../../packages/core/fund-css";
 import type { ReportPerson, ReportSnapshot } from "../../../packages/core/reporting";
 import {
   motivationProfile,
@@ -28,9 +32,34 @@ export const textInput = z
   })
   .strict();
 const documentSchema = z.object({
+  format: z.enum(["fund-person", "fund-team"]).optional(),
   title: z.string(),
   subtitle: z.string(),
-  sections: z.array(z.object({ heading: z.string(), lines: z.array(z.string()) })),
+  sections: z.array(
+    z.object({
+      heading: z.string(),
+      lines: z.array(z.string()),
+      chapter: z.string().optional(),
+      startPage: z.boolean().optional(),
+      note: z.string().optional(),
+      table: z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())) }).optional(),
+      bars: z
+        .array(
+          z.object({
+            label: z.string(),
+            value: z.number().nullable(),
+            max: z.number().positive(),
+            benchmark: z.number().nullable(),
+            caption: z.string(),
+            reference: z.string(),
+          }),
+        )
+        .optional(),
+      matrix: z
+        .object({ cells: z.array(z.string()).length(9), active: z.number().int().min(0).max(8).optional() })
+        .optional(),
+    }),
+  ),
   text: textInput,
 });
 
@@ -40,8 +69,9 @@ export function projectDocument(
   value: unknown,
   rights: Pick<ReportRights, "risks" | "manager">,
 ): ReportDocument {
-  const { title, subtitle, sections, text } = documentSchema.parse(value);
+  const { title, subtitle, sections, text, format } = documentSchema.parse(value);
   return {
+    ...(format ? { format } : {}),
     title,
     subtitle,
     sections,
@@ -190,7 +220,19 @@ function escape(s: string) {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }
-export function publicationHtml(doc: ReportDocument, version: number, approvedAt: Date) {
+export function publicationHtml(doc: ReportDocument, version: number, approvedAt: Date | null) {
+  if (doc.format)
+    return renderToStaticMarkup(
+      createElement(FundDocument, {
+        document: doc,
+        stamp:
+          (approvedAt
+            ? "Утверждён " + approvedAt.toLocaleDateString("ru-RU", { timeZone: "Asia/Almaty" })
+            : "Черновик для эксперта") +
+          " · Версия " +
+          version,
+      }),
+    );
   const sections = doc.sections.map(
     (s) =>
       "<section><h2>" +
@@ -213,8 +255,10 @@ export function publicationHtml(doc: ReportDocument, version: number, approvedAt
       );
   }
   return (
-    "<header>AssessFlow · Утверждён " +
-    approvedAt.toLocaleDateString("ru-RU", { timeZone: "Asia/Almaty" }) +
+    "<header>AssessFlow · " +
+    (approvedAt
+      ? "Утверждён " + approvedAt.toLocaleDateString("ru-RU", { timeZone: "Asia/Almaty" })
+      : "Черновик для эксперта") +
     " · Версия " +
     version +
     "</header><h1>" +
@@ -230,4 +274,6 @@ body{font:11pt/1.52 "Segoe UI",Arial,sans-serif;color:#1a3142;overflow-wrap:anyw
 header{color:#25665b;font-weight:600;border-bottom:2pt solid #3b887e;padding-bottom:10pt}
 h1{font-size:22pt;margin:16pt 0 0}h2{font-size:14pt;margin:17pt 0 6pt;color:#25665b}
 h1,h2{break-after:avoid}p{white-space:pre-wrap;margin:3pt 0;orphans:3;widows:3}
-.manager{break-before:page}`;
+.manager{break-before:page}
+body:has(.fund-doc){margin:0}
+${fundCss}`;

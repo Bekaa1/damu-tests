@@ -2,7 +2,8 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { ArrowLeft, CheckCircle2, ClipboardCheck, FileText, Search } from "lucide-react";
-import { Button, LoadState, post, useApp, useData } from "./ui";
+import { Button, LoadState, post, useApp, useData, download } from "./ui";
+import { FundImport } from "./fund-import";
 import { ReadingView, reportDate } from "./report-document";
 import { decisionRules, type DecisionRule } from "../../../packages/core/team-decision";
 import {
@@ -42,6 +43,7 @@ function DecisionForm({ person, path, refresh }: { person: Person; path: string;
   const [excluded, setExcluded] = useState(person.decision.state === "excluded");
   const [rule, setRule] = useState<DecisionRule>(person.decision.rule || "expert");
   const [hide, setHide] = useState(person.decision.hidePersonality);
+  const [hideMotivation, setHideMotivation] = useState(Boolean(person.decision.hideMotivation));
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   return (
@@ -78,6 +80,7 @@ function DecisionForm({ person, path, refresh }: { person: Person; path: string;
                 excluded,
                 rule,
                 hidePersonality: hide,
+                hideMotivation,
                 reason,
                 revision: person.decision.revision,
                 evidenceKey: person.evidenceKey,
@@ -116,6 +119,14 @@ function DecisionForm({ person, path, refresh }: { person: Person; path: string;
           <label className="edition-check">
             <input type="checkbox" checked={hide} onChange={(e) => setHide(e.target.checked)} />
             Не интерпретировать личностный профиль из-за однообразных ответов
+          </label>
+          <label className="edition-check">
+            <input
+              type="checkbox"
+              checked={hideMotivation}
+              onChange={(e) => setHideMotivation(e.target.checked)}
+            />
+            Не интерпретировать мотивационный профиль из-за однообразных ответов
           </label>
           <label>
             Обоснование для внутреннего журнала
@@ -237,7 +248,39 @@ function EditionEditor({
               {statusNames[latest.status]}
               {latest.supersededAt && " · архив"}
             </span>
+            <Button
+              variant="secondary"
+              busy={busy}
+              disabled={changed}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const prefix = latest.approvedAt ? "" : "Черновик - ";
+                  await download(
+                    path + "/editions/" + latest.id + "/pdf",
+                    prefix +
+                      data.title.replace(/[\\/:*?"<>|]/g, " ") +
+                      " - версия " +
+                      latest.version +
+                      ".pdf",
+                  );
+                } catch (e) {
+                  notify((e as Error).message, "error");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Скачать PDF
+            </Button>
           </div>
+          {data.format === "fund-person" &&
+            data.sections.some((s) => s.lines.some((l) => l.includes("Данных недостаточно"))) && (
+              <p>
+                Есть разделы без данных. При проверке PDF сверьте объём с требованием 8–12 содержательных
+                страниц без титула.
+              </p>
+            )}
           <ReadingView document={data} />
           {!historical && latest.status !== "approved" && (
             <div className="edition-actions">
@@ -313,6 +356,18 @@ export function ReviewDesk() {
         </div>
       </div>
       <LoadState loading={loading} error={error}>
+        {data?.fundRevision !== undefined && (
+          <FundImport
+            key={path + ":" + data.fundRevision}
+            path={path}
+            revision={data.fundRevision}
+            dirty={Object.values(drafts).some((d) => Object.keys(d).length > 0)}
+            refresh={() => {
+              setVersion("");
+              refresh();
+            }}
+          />
+        )}
         <div className="edition-desk">
           <aside className="edition-box">
             <button className="edition-choice" aria-pressed={!selected} onClick={() => select(null)}>
@@ -362,7 +417,11 @@ export function ReviewDesk() {
                 refresh={refresh}
               />
             )}
-            {(selected ? chosen && isComplete(chosen) : included >= 5) ? (
+            {(
+              selected
+                ? chosen && (data?.fundRevision !== undefined || isComplete(chosen))
+                : (data?.fundRevision !== undefined ? people.length : included) >= 5
+            ) ? (
               <>
                 {!!editions.length && (
                   <label>

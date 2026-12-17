@@ -54,6 +54,7 @@ export function privateAnalytics(rows: readonly Row[], grouping: Grouping) {
     for (const result of person.results || []) {
       if (!usableScore(result.score) || result.score?.reviewRequired) continue;
       if (result.testId === "personality" && person.teamDecision?.hidePersonality) continue;
+      if (result.testId === "motivation" && person.teamDecision?.hideMotivation) continue;
       const id = [result.testVersionId, result.scoringKeyId, result.language].join(":");
       const members = comparable.get(id) || new Map<string, any>();
       // A repeated result is still one participant, not an extra sample.
