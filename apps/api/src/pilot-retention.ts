@@ -67,12 +67,16 @@ async function eraseParticipant(id: string, options: ErasureOptions) {
     const generated = (await tx.generatedReport.findMany({ where: { organizationId } }))
       .filter(report => containsIdentifier(report, identifiers));
     identifiers.push(...generated.map(report => report.id));
+    const editions = (await tx.reportEdition.findMany({ where: { organizationId } }))
+      .filter(report => containsIdentifier(report, identifiers));
+    identifiers.push(...editions.map(report => report.id));
     const campaigns = [...new Set([...tasks, ...ai, ...reports, ...observations, ...generated].map(row => row.campaignId))];
     const logs = await tx.auditLog.findMany({ where: { organizationId } });
     const logIds = logs.filter(log => containsIdentifier(log, identifiers)).map(log => log.id);
     await tx.auditLog.deleteMany({ where: { organizationId, id: { in: logIds } } });
     // report_artifacts bytes cascade from generated_reports in the migration.
     await tx.generatedReport.deleteMany({ where: { organizationId, id: { in: generated.map(report => report.id) } } });
+    await tx.reportEdition.deleteMany({ where: { organizationId, id: { in: editions.map(report => report.id) } } });
     await tx.finalReport.deleteMany({ where: { organizationId, id: { in: reports.map(report => report.id) } } });
     await tx.aiReport.deleteMany({ where: { organizationId, id: { in: ai.map(report => report.id) } } });
     await tx.expertObservation.deleteMany({ where: scope });

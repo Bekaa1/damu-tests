@@ -2,7 +2,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ReportReviewAction } from "./report-review";
-import { REPORT_POLICY_VERSION, invalidProfile } from "../../../packages/core/report-policy";
+import { REPORT_POLICY_VERSION } from "../../../packages/core/report-policy";
+import { excludedFromTeam } from "../../../packages/core/team-decision";
 import {
   FileText,
   Users,
@@ -71,7 +72,7 @@ async function previewPdf(id: string, language: string) {
   }
 }
 
-function ReportState({ report }: { report?: ReportRow }) {
+function ReportState({ report, internal = false }: { report?: ReportRow; internal?: boolean }) {
   const { t, me } = useApp();
   if (!report)
     return (
@@ -79,6 +80,8 @@ function ReportState({ report }: { report?: ReportRow }) {
     );
   if (report.kind === "team" && report.participantCount < 5)
     return <span className="text-muted">{t("Командный отчёт скрыт: менее 5 участников", "Командалық есеп жасырылған: 5 қатысушыдан аз")}</span>;
+  if (internal && report.status === "completed")
+    return <span className="report-state"><FileText size={16}/>Черновик, тесты</span>;
   if (
     report.status === "completed" &&
     report.policyVersion !== REPORT_POLICY_VERSION
@@ -214,16 +217,16 @@ export function ReportCenter({ kind }: { kind: "individual" | "team" }) {
   const [search, setSearch] = useState("");
   const rows = reports.data || [];
   const running = rows.some(inProgress);
-  const canGenerate = me.role === "admin" || me.role === "superadmin";
+  const selectedCampaign = campaigns.find((c) => c.id === campaign);
+  const canGenerate = !selectedCampaign?.manualReview && (me.role === "admin" || me.role === "superadmin");
   const participants = (people.data || []).filter(
-    (p) => p.role === "employee" && p.total > 0,
+    (p) => p.role === "employee" && p.total > 0 && (kind === "individual" || p.teamDecision?.inScope !== false),
   );
   const ready = participants.filter((p) => p.status === "completed").length;
-  const eligibleTeam = participants.filter((p) => p.status === "completed" && !invalidProfile(p)).length;
+  const eligibleTeam = participants.filter((p) => p.status === "completed" && !excludedFromTeam(p)).length;
   const withScores = participants.filter((p) =>
     p.results?.some((r: any) => r.score),
   ).length;
-  const selectedCampaign = campaigns.find((c) => c.id === campaign);
   const current = rows.find((r) => r.language === locale);
   const { refreshSilently } = reports;
   useEffect(() => {
@@ -275,7 +278,7 @@ export function ReportCenter({ kind }: { kind: "individual" | "team" }) {
             ? t("Командные отчёты", "Командалық есептер")
             : t("Индивидуальные отчёты", "Жеке есептер")
         }
-        description={t(
+        description={selectedCampaign?.manualReview ? "Внутренние отчёты по тестам и история версий." : t(
           "Наглядные результаты, персональные выводы и практические рекомендации.",
           "Көрнекі нәтижелер, жеке қорытындылар және практикалық ұсыныстар.",
         )}
@@ -298,7 +301,17 @@ export function ReportCenter({ kind }: { kind: "individual" | "team" }) {
           <Users size={18} />
           {t("Командные", "Командалық")}
         </Link>
+        {selectedCampaign?.canApprove && <Link href="/report-review">
+          <FileText size={18} />Проверка и утверждение
+        </Link>}
+        {campaign && me.role === "superadmin" && me.organization?.purpose !== "pilot" && (
+          <Link href="/report-access"><Users size={18} />Доступ заказчика</Link>
+        )}
       </nav>
+      {selectedCampaign?.manualReview && <div className="notice">
+        <FileText size={18} />
+        <div><strong>Черновик, тесты</strong><br />Здесь сохранены внутренние версии. Заказчик видит только отчёты, утверждённые назначенным экспертом.</div>
+      </div>}
       {!campaign ? (
         <Empty
           title={t("Выберите кампанию оценки", "Бағалау науқанын таңдаңыз")}
@@ -308,7 +321,7 @@ export function ReportCenter({ kind }: { kind: "individual" | "team" }) {
           loading={people.loading || reports.loading}
           error={people.error || reports.error}
         >
-          <section className="report-intro">
+          {!selectedCampaign?.manualReview && <section className="report-intro">
             <div>
               <span className="report-eyebrow">
                 {kind === "team"
@@ -356,7 +369,7 @@ export function ReportCenter({ kind }: { kind: "individual" | "team" }) {
                   : t("готовы к формированию отчёта", "есеп жасауға дайын")}
               </span>
             </div>
-          </section>
+          </section>}
           {running ? <GenerationNotice /> : null}
           {kind === "team" ? (
             <>
@@ -368,9 +381,9 @@ export function ReportCenter({ kind }: { kind: "individual" | "team" }) {
               >
                 <div className="panel-body report-team-current">
                   <div>
-                    <ReportState report={current} />
+                    <ReportState report={current} internal={selectedCampaign?.manualReview} />
                     <p className="text-muted">
-                      {current
+                      {selectedCampaign?.manualReview && !current ? "Внутренних версий пока нет." : current
                         ? timestamp(current.createdAt)
                         : t(
                             "AI подготовит выводы и рекомендации по доступным результатам участников.",
@@ -434,7 +447,7 @@ export function ReportCenter({ kind }: { kind: "individual" | "team" }) {
                             {row.createdByName || "—"}
                           </p>
                         </div>
-                        <ReportState report={row} />
+                        <ReportState report={row} internal={selectedCampaign?.manualReview} />
                         {row.status === "completed" ? (
                           <PdfActions report={row} />
                         ) : null}
@@ -504,7 +517,7 @@ export function ReportCenter({ kind }: { kind: "individual" | "team" }) {
                               {p.completed} / {p.total}
                             </td>
                             <td>
-                              <ReportState report={report} />
+                              <ReportState report={report} internal={selectedCampaign?.manualReview} />
                               {report?.createdByName ? (
                                 <p className="text-small text-muted">
                                   {t("Сформировал", "Жасаған")}:{" "}

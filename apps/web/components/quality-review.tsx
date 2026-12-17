@@ -10,7 +10,8 @@ export function QualityReview({
   onChange: () => void;
   editable: boolean;
 }) {
-  const { t, notify } = useApp();
+  const { t, notify, campaign, campaigns } = useApp();
+  const policy = campaigns?.find(item => item.id === campaign);
   const [reason, setReason] = useState(""),
     [busy, setBusy] = useState(false);
   const score = result?.result;
@@ -99,7 +100,7 @@ export function QualityReview({
           : {score.responseQuality.longestRun}
         </p>
       )}
-      {score.reviewRequired && editable && (
+      {score.reviewRequired && editable && (!policy?.manualReview || policy.canApprove) && (
         <>
           <input
             value={reason}

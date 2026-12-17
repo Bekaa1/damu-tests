@@ -1,5 +1,5 @@
 import type { ReportPerson } from "./reporting";
-import { invalidProfile } from "./report-policy";
+import { excludedFromTeam } from "./team-decision";
 
 const codes = Array.from({ length: 8 }, (_, i) => `C${i + 1}`);
 /** Read only saved evidence. Never resolve an old profile number against the
@@ -31,7 +31,7 @@ export type HoldingPositionReference = NonNullable<ReturnType<typeof frozenHoldi
  * the whole partition if any distinct eligible person is unknown or in n<5.
  * No observations or per-person status are emitted in team references. */
 export function teamHoldingPositionReferences(people: ReportPerson[]): HoldingPositionReference[] {
-  const valid = people.filter((p, i) => p.status === "completed" && !invalidProfile(p) && people.findIndex(x => x.id === p.id) === i);
+  const valid = people.filter((p, i) => p.status === "completed" && !excludedFromTeam(p) && people.findIndex(x => x.id === p.id) === i);
   if (valid.length < 5) return [];
   const groups = new Map<string, { reference: HoldingPositionReference; count: number }>();
   for (const person of valid) {

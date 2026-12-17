@@ -1,4 +1,5 @@
 import { reportScale, invalidProfile } from "./report-policy";
+import type { TeamDecisionView } from "./team-decision";
 export const NORM_METHOD = "empirical-midrank-normal-sten-v1";
 // Normal-distribution boundaries at z=-2,-1.5,-1,-.5,0,.5,1,1.5,2.
 export const STEN_BOUNDARIES = [
@@ -6,6 +7,7 @@ export const STEN_BOUNDARIES = [
   84.1344746069, 93.3192798731, 97.7249868052,
 ];
 export type NormResult = {
+  teamDecision?: TeamDecisionView;
   resultId: string;
   membershipId: string;
   testId: string;
@@ -39,7 +41,13 @@ export function normKey(
     scale === "total" ? r.score.maximum : r.score.scales?.[scale]?.max,
   ]);
 }
+export function excludedNormResult(r: NormResult) {
+  if (!r.teamDecision) return invalidProfile({ results: [r] } as any);
+  return !r.teamDecision.inScope || r.teamDecision.state === "excluded" ||
+    r.score?.validity?.eligible === false || Boolean(r.score?.excluded);
+}
 export function normValues(r: NormResult) {
+  if (r.testId === "personality" && r.teamDecision?.hidePersonality) return [];
   if (!r.score || r.score.reviewRequired) return [];
   if (r.score.scales)
     return Object.entries(r.score.scales).flatMap(([id, s]: [string, any]) => {
@@ -67,7 +75,7 @@ export function buildFrozenPayload(
 ): FrozenPayload {
   const excluded = new Set(
     rows
-      .filter((r) => invalidProfile({ results: [r] } as any))
+      .filter(excludedNormResult)
       .map((r) => r.membershipId),
   );
   const metrics = new Map<string, Map<string, number>>();
@@ -142,7 +150,8 @@ export function attachFrozenNorm(
   if (!r.score || typeof r.score !== "object") return r.score;
   const score = JSON.parse(JSON.stringify(r.score));
   delete score.cohortPercentile;
-  const unusable = invalidProfile({ results: [r] } as any);
+  const unusable = excludedNormResult(r) || Boolean(r.teamDecision &&
+    (r.score.reviewRequired || (r.testId === "personality" && r.teamDecision.hidePersonality)));
   if (score.scales)
     for (const s of Object.values(score.scales) as any[]) {
       delete s.cohortPercentile;

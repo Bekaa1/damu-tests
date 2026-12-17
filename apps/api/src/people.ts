@@ -16,6 +16,8 @@ import { orgId, requireRole, participant, type Context } from "./access";
 import { defaultMatrix } from "../../../packages/core/contracts";
 import { usableAttempt } from "../../../packages/core/result-validity";
 import { participantDataExpired } from "../../../packages/core/data-policy";
+import type { Prisma } from "@prisma/client";
+import { decisionView } from "./report-evidence";
 export async function createOrganization(ctx: Context, input: unknown) {
   requireRole(ctx, "superadmin");
   const d = z
@@ -188,6 +190,9 @@ export async function createPerson(ctx: Context, input: unknown) {
 export async function resetPassword(ctx: Context, id: string) {
   requireRole(ctx, "admin");
   const person = await participant(ctx, id);
+  if (ctx.role !== "superadmin" && (person.role === "customer" ||
+      (person.role === "expert" && await db.reportWorkflow.count({ where: { reviewerId: person.id } }))))
+    throw new ForbiddenException("Обратитесь к администратору платформы для смены этого пароля");
   const target = await db.user.findUniqueOrThrow({
     where: { id: person.userId },
   });
@@ -211,21 +216,26 @@ export async function resetPassword(ctx: Context, id: string) {
   await audit(orgId(ctx), ctx.user.id, "employee.password_reset", id);
   return { temporaryPassword: password };
 }
-export async function getCampaign(ctx: Context, id?: string) {
-  const campaign = await db.campaign.findFirst({
+export async function getCampaign(ctx: Context, id?: string, client: Prisma.TransactionClient = db) {
+  const campaign = await client.campaign.findFirst({
     where: { organizationId: orgId(ctx), ...(id ? { id } : {}) },
+    include: { reportWorkflow: { select: { reviewerId: true } } },
     orderBy: { createdAt: "desc" },
   });
   if (id && !campaign) throw new NotFoundException("Кампания не найдена");
   return campaign;
 }
-export async function listPeople(ctx: Context, campaignId?: string, membershipId?: string) {
+export async function listPeople(ctx: Context, campaignId?: string, membershipId?: string, client: Prisma.TransactionClient = db) {
   requireRole(ctx, "admin", "expert");
   const organizationId = orgId(ctx);
-  const campaign = await getCampaign(ctx, campaignId);
+  const campaign = await getCampaign(ctx, campaignId, client);
+  const reviewer = campaign?.reportWorkflow?.reviewerId;
+  const decisions = new Map((reviewer && campaign ? await client.teamDecision.findMany({
+    where: { campaignId: campaign.id, organizationId, membershipId },
+  }) : []).map(row => [row.membershipId, row]));
   const assigned =
     ctx.role === "expert"
-      ? await db.testAssignment.findMany({
+      ? await client.testAssignment.findMany({
           where: {
             organizationId,
             OR: [
@@ -237,10 +247,11 @@ export async function listPeople(ctx: Context, campaignId?: string, membershipId
           select: { membershipId: true },
         })
       : null;
-  const members = await db.membership.findMany({
+  const members = await client.membership.findMany({
     where: {
       organizationId,
       status: "active",
+      role: { not: "customer" },
       ...(assigned ? { id: { in: assigned.map((a) => a.membershipId) } } : {}),
       ...(membershipId ? { AND: { id: membershipId } } : {}),
     },
@@ -259,7 +270,7 @@ export async function listPeople(ctx: Context, campaignId?: string, membershipId
     orderBy: { createdAt: "asc" },
   });
   const assignments = campaign
-    ? await db.testAssignment.findMany({
+    ? await client.testAssignment.findMany({
         where: { organizationId, campaignId: campaign.id, membershipId },
         include: {
           testVersion: {
@@ -277,13 +288,13 @@ export async function listPeople(ctx: Context, campaignId?: string, membershipId
       })
     : [];
   const reports = campaign
-    ? await db.finalReport.findMany({
+    ? await client.finalReport.findMany({
         where: { organizationId, campaignId: campaign.id, membershipId },
         orderBy: { version: "desc" },
       })
     : [];
   const ai = campaign
-    ? await db.aiReport.findMany({
+    ? await client.aiReport.findMany({
         where: { organizationId, campaignId: campaign.id, membershipId },
         orderBy: { createdAt: "desc" },
       })
@@ -307,7 +318,7 @@ export async function listPeople(ctx: Context, campaignId?: string, membershipId
       ["expired", "retry_required"].includes(a.attempts[0]?.status),
     );
     const report = reports.find((r) => r.membershipId === m.id);
-    return {
+    const person = {
       ...m,
       user,
       total: tasks.length,
@@ -348,6 +359,11 @@ export async function listPeople(ctx: Context, campaignId?: string, membershipId
           : null,
       })),
     };
+    const inScope = !!reviewer && tasks.length > 0 && tasks.every(
+      t => t.expertId === reviewer || t.assessorIds.includes(reviewer),
+    );
+    return { ...person, teamDecision: reviewer && m.role === "employee"
+      ? decisionView(person.results, decisions.get(m.id), inScope) : undefined };
   });
 }
 export async function createCampaign(ctx: Context, input: unknown) {

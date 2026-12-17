@@ -1,6 +1,6 @@
 import type { ReportLanguage, ReportPerson, ReportSnapshot } from "./reporting";
+import { excludedFromTeam, suppressedResult } from "./team-decision";
 import {
-  invalidProfile,
   reportScale,
   reportText,
   roundReport,
@@ -94,14 +94,14 @@ export function teamReportData(
   language: ReportLanguage,
 ) {
   const valid = snapshot.people.filter(
-    (p, i, all) => p.status === "completed" && !invalidProfile(p) && all.findIndex((x) => x.id === p.id) === i,
+    (p, i, all) => p.status === "completed" && !excludedFromTeam(p) && all.findIndex((x) => x.id === p.id) === i,
   );
   const passport = {
     id: "coverage",
     invited: snapshot.people.length,
     completed: snapshot.people.filter((p) => p.status === "completed").length,
     excluded: snapshot.people.filter(
-      (p) => p.status === "completed" && invalidProfile(p),
+      (p) => p.status === "completed" && excludedFromTeam(p),
     ).length,
     included: valid.length,
     approved: snapshot.people.filter((p) => p.expert?.status === "approved")
@@ -137,7 +137,7 @@ export function teamReportData(
   >();
   for (const p of valid)
     for (const r of p.results) {
-      if (!r.score || r.score.reviewRequired) continue;
+      if (suppressedResult(p, r)) continue;
       const score = r.score,
         base = `${r.testVersionId}:${r.scoringKeyId || ""}:${r.language || "ru"}`;
       const entries: [string, any][] = score.scales && r.testId !== "situations" && score.algorithm !== "sjt"
@@ -353,7 +353,7 @@ export function teamTestReportData(
   const data = teamReportData(snapshot, language);
   const holding = new Map<string, { row: NonNullable<ReturnType<typeof holdingReportProfile>>[number]; formKey: string; values: number[]; people: Set<string> }>();
   if (!data.suppressed) for (const p of snapshot.people) {
-    if (p.status !== "completed" || invalidProfile(p)) continue;
+    if (p.status !== "completed" || excludedFromTeam(p)) continue;
     for (const r of p.results.filter((r) => r.testId === "situations" && !r.score?.reviewRequired)) {
       for (const row of holdingReportProfile(r.score) || []) {
         const base = JSON.stringify([r.testVersionId, r.scoringKeyId, r.language || "ru", row.code, row.maximum]);

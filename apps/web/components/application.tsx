@@ -55,6 +55,9 @@ import {
 import { Participant, Criteria, SettingsPage, Platform } from "./management";
 import { EmployeeHome, TestRunner } from "./employee";
 import { ReportCenter } from "./report-center";
+const CustomerPortal = dynamic(() => import("./customer-portal").then(m => m.CustomerPortal));
+const ReviewDesk = dynamic(() => import("./review-desk").then(m => m.ReviewDesk));
+const ReportAccess = dynamic(() => import("./report-access").then(m => m.ReportAccess));
 import { GroupWorkspace } from "./group-workspace";
 const VideoArchive = dynamic(() => import("./video-archive").then(m => m.VideoArchive));
 const InterviewPage = dynamic(() => import("./interview").then(m => m.InterviewPage));
@@ -93,7 +96,7 @@ export function Application() {
         (session.role !== "employee" ||
           (!session.video?.needsConsent && hasCurrentConsent(session.member, session.organization)))
       ) {
-        const cs = session.organization ? await api<any[]>("/campaigns") : [];
+        const cs = session.organization && session.role !== "customer" ? await api<any[]>("/campaigns") : [];
         setCampaigns(cs);
         if (session.role === "employee") cacheOfflineSession(localStorage, session, cs);
         else clearOfflineSession(localStorage);
@@ -190,6 +193,13 @@ export function Application() {
         locale={locale}
       />
     );
+  if (me.role === "customer")
+    return <CustomerPortal key={me.user.id + path} path={path} me={me} brand={<Brand />} signOut={async () => {
+      await post("/auth/sign-out");
+      clearOfflineSession(localStorage);
+      setMe(null);
+      router.replace("/login");
+    }} />;
   if (me.role === "employee" && me.video?.needsConsent)
     return withSchedule(
       <Consent key="video" video locale={locale} organization={me.organization}
@@ -380,6 +390,10 @@ export function Application() {
       ) : (
         <AccessDenied t={t} onHome={() => router.replace("/")} />
       )
+    ) : path === "/report-review" && isExpert && campaigns.find(c => c.id === campaign)?.canApprove ? (
+      <ReviewDesk key={campaign} />
+    ) : path === "/report-access" && me.role === "superadmin" && campaign ? (
+      <ReportAccess key={campaign} />
     ) : path === "/reports" ? (
       <ReportCenter key={campaign + locale + "individual"} kind="individual" />
     ) : path === "/team-reports" ? (

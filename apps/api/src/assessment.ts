@@ -277,6 +277,7 @@ export async function saveReport(ctx: Context, input: unknown) {
         membershipId: data.membershipId,
       },
       include: {
+        campaign: { select: { reportWorkflow: { select: { reviewerId: true } } } },
         attempts: {
           orderBy: { attemptNumber: "desc" },
           take: 1,
@@ -286,6 +287,9 @@ export async function saveReport(ctx: Context, input: unknown) {
     });
     if (!assignments.length)
       throw new BadRequestException("Сотрудник не участвует в кампании");
+    const workflow = assignments[0].campaign?.reportWorkflow;
+    if (data.approve && workflow && (ctx.role !== "expert" || workflow.reviewerId !== ctx.member?.id))
+      throw new ForbiddenException("Утверждает только назначенный эксперт");
     if (
       data.approve &&
       (["strengths", "development", "risks", "recommendations"].some(

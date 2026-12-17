@@ -105,6 +105,9 @@ model OrganizationUnit {
   @@map("organization_units")
 }
 model Membership {
+  reviewedCampaigns ReportWorkflow[]
+  teamDecisions TeamDecision[]
+  reportGrants ReportGrant[]
   interviews InterviewAssignment[]
   testSchedules ParticipantSchedule[]
   competencyConsensus CompetencyConsensus[]
@@ -139,6 +142,7 @@ model Membership {
   @@map("memberships")
 }
 model Campaign {
+  reportWorkflow ReportWorkflow?
   interviews InterviewAssignment[]
   testSchedules ParticipantSchedule[]
   country String?
@@ -449,6 +453,80 @@ model FinalReport {
   @@index([organizationId,campaignId])
   @@map("final_reports")
 }
+// Optional, per campaign. Existing jobs are internal test drafts and can
+// never become publications merely because their rendering status is ready.
+model ReportWorkflow {
+  campaignId String @id
+  organizationId String
+  reviewerId String
+  createdAt DateTime @default(now())
+  campaign Campaign @relation(fields:[campaignId,organizationId],references:[id,organizationId],onDelete:Cascade)
+  reviewer Membership @relation(fields:[reviewerId,organizationId],references:[id,organizationId],onDelete:Restrict)
+  decisions TeamDecision[]
+  grants ReportGrant[]
+  editions ReportEdition[]
+  @@unique([campaignId,organizationId])
+  @@map("report_workflows")
+}
+
+model TeamDecision {
+  campaignId String
+  organizationId String
+  membershipId String
+  workflow ReportWorkflow @relation(fields:[campaignId,organizationId],references:[campaignId,organizationId],onDelete:Cascade)
+  member Membership @relation(fields:[membershipId,organizationId],references:[id,organizationId],onDelete:Cascade)
+  evidenceKey String
+  excluded Boolean
+  rule String
+  hidePersonality Boolean @default(false)
+  reason String
+  decidedBy String
+  revision Int @default(1)
+  updatedAt DateTime @updatedAt
+  @@id([campaignId,membershipId])
+  @@map("team_decisions")
+}
+
+model ReportGrant {
+  campaignId String
+  organizationId String
+  membershipId String
+  workflow ReportWorkflow @relation(fields:[campaignId,organizationId],references:[campaignId,organizationId],onDelete:Cascade)
+  member Membership @relation(fields:[membershipId,organizationId],references:[id,organizationId],onDelete:Cascade)
+  writtenReference String
+  individual Boolean @default(false)
+  team Boolean @default(false)
+  risks Boolean @default(false)
+  manager Boolean @default(false)
+  revokedAt DateTime?
+  updatedAt DateTime @updatedAt
+  @@id([campaignId,membershipId])
+  @@index([organizationId,membershipId])
+  @@map("report_grants")
+}
+
+model ReportEdition {
+  id String @id @default(cuid())
+  campaignId String
+  organizationId String
+  workflow ReportWorkflow @relation(fields:[campaignId,organizationId],references:[campaignId,organizationId],onDelete:Cascade)
+  subjectKey String
+  participantIds String[]
+  sourceHash String
+  version Int
+  status String @default("draft")
+  document Json
+  createdBy String
+  createdAt DateTime @default(now())
+  submittedAt DateTime?
+  approvedAt DateTime?
+  approvedBy String?
+  supersededAt DateTime?
+  @@unique([campaignId,subjectKey,version])
+  @@index([organizationId,campaignId,status,supersededAt])
+  @@map("report_editions")
+}
+
 model GeneratedReport {
   policyVersion String @default("legacy")
   reviewIssues Json @default("[]")

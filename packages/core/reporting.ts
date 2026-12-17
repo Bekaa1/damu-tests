@@ -1,9 +1,11 @@
 import { z } from "zod";
-import { invalidProfile, holdingReportProfile } from "./report-policy";
+import { holdingReportProfile } from "./report-policy";
+import { excludedFromTeam, suppressedResult, type TeamDecisionView } from "./team-decision";
 export { REPORT_PROMPT, reportAiInput } from "./report-input";
 
 export type ReportLanguage = "ru" | "kk";
 export type ReportPerson = {
+  teamDecision?: TeamDecisionView;
   competencyProfile?: any;
   id: string;
   name: string;
@@ -121,10 +123,10 @@ export function reportMetrics(
     groups.set(key, group);
   };
   for (const person of snapshot.people) {
-    if (kind === "team" && (person.status !== "completed" || invalidProfile(person))) continue;
+    if (kind === "team" && (person.status !== "completed" || excludedFromTeam(person))) continue;
     for (const result of person.results) {
       const score = result.score;
-      if (!score || score.reviewRequired) continue;
+      if (suppressedResult(person, result)) continue;
       const base = [result.testVersionId, result.scoringKeyId, result.language];
       const method = reportLoc(result.name, language);
       const meta = {

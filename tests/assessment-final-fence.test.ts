@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Only Prisma/auth/storage transports are modeled; no live service is usable.
 const m = vi.hoisted(() => {
   const unexpected = (name: string) => vi.fn<(...args: any[]) => Promise<any>>(async () => { throw Error(`Unstubbed ${name}`); });
-  const names = ["membership", "user", "testAssignment", "testAttempt", "testResult", "expertObservation", "assessmentExercise", "aiReport", "finalReport", "auditLog", "fileAsset", "generatedReport", "participantGroup", "competencyConsensus", "userAnswer", "frozenNorm", "verification"];
+  const names = ["membership", "user", "testAssignment", "testAttempt", "testResult", "expertObservation", "assessmentExercise", "aiReport", "finalReport", "auditLog", "fileAsset", "generatedReport", "reportEdition", "participantGroup", "competencyConsensus", "userAnswer", "frozenNorm", "verification"];
   const methods = ["findFirst", "findUnique", "findUniqueOrThrow", "findMany", "count", "create", "updateMany", "deleteMany", "delete"];
   return {
     names, methods,

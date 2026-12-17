@@ -82,6 +82,7 @@ function matches(row: any, where: any = {}): boolean {
     if (key === "OR") return value.some((branch: any) => matches(row, branch));
     if (value && typeof value === "object") {
       if ("in" in value) return value.in.includes(row[key]);
+      if ("not" in value) return row[key] !== value.not;
       if ("has" in value) return row[key]?.includes(value.has);
       throw Error(`Unmodeled predicate: ${key}`);
     }
@@ -196,6 +197,7 @@ it("keeps the full fresh-person DTO, actual score and report projection unchange
 });
 it("preserves active staff and unassigned tenant members for an admin without importing foreign/campaign payloads", async () => {
   state.members = [member("old-admin", { role: "admin", createdAt: registeredAt }), member("old-expert", { role: "expert", createdAt: registeredAt }), member("fresh"), member("unassigned"), member("foreign", { organizationId: "foreign" })];
+  state.members.push(member("customer", { role: "customer" }));
   state.assignments.push(assignment("fresh", { campaignId: "older-campaign", attempts: [] }), assignment("foreign", { organizationId: "foreign" }));
   state.reports.push(report("fresh", { campaignId: "older-campaign", id: "wrong-campaign-report", version: 99 }));
   state.ai.push({ membershipId: "fresh", organizationId: "org", campaignId: "older-campaign", status: "failed", createdAt: new Date(+instant + 1) });
@@ -232,7 +234,10 @@ it("keeps implicit campaign selection tenant-local and latest", async () => {
   const people = await listPeople(context());
   expect(people.map(person => person.id)).toEqual(["fresh"]);
   expect(people[0]).toMatchObject({ total: 1, completed: 1, report: { id: "fresh-report" } });
-  expect(transport.db.campaign.findFirst).toHaveBeenCalledWith({ where: { organizationId: "org" }, orderBy: { createdAt: "desc" } });
+  expect(transport.db.campaign.findFirst).toHaveBeenCalledWith({
+    where: { organizationId: "org" }, orderBy: { createdAt: "desc" },
+    include: { reportWorkflow: { select: { reviewerId: true } } },
+  });
 });
 it("rejects a foreign campaign before loading any target memberships", async () => {
   await expect(listPeople(context(), "foreign-campaign")).rejects.toThrow("Кампания не найдена");

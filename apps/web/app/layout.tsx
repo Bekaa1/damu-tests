@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./report-access.css";
 export const metadata: Metadata = {
   title: "AssessFlow — Оценка и развитие команды",
   description: "Платформа оценки компетенций сотрудников",

@@ -22,6 +22,7 @@ import { normMetadata, freezeNorm } from "../apps/api/src/norms";
 import { db } from "../apps/api/src/db";
 import { getCampaign } from "../apps/api/src/people";
 import { holdingReportProfile, invalidProfile } from "../packages/core/report-policy";
+import { excludedFromTeam } from "../packages/core/team-decision";
 const ui = { people: [] as any[], reports: [] as any[] };
 function ReportCenter(props: { kind: "individual" | "team" }) {
   const nodeRequire = createRequire(import.meta.url), mod = { exports: {} as any };
@@ -37,6 +38,7 @@ function ReportCenter(props: { kind: "individual" | "team" }) {
     if (id === "./ui") return uiModule;
     if (id === "./report-review") return { ReportReviewAction: () => null };
     if (id.endsWith("report-policy")) return { REPORT_POLICY_VERSION, invalidProfile };
+    if (id.endsWith("team-decision")) return { excludedFromTeam };
     if (["react", "react/jsx-runtime", "lucide-react", "next/link"].includes(id)) return nodeRequire(id);
     throw Error(`Unexpected report-center dependency ${id}`);
   }, console });
@@ -156,7 +158,7 @@ describe("Holding report source and confidentiality contract", () => {
     vi.mocked(getCampaign).mockImplementation(async () => ({ country, startsAt: new Date("2026-10-01"), endsAt: new Date("2026-11-01") }) as any);
     const writes: any[] = [];
     const tx = {
-      $queryRaw: vi.fn(),
+      $queryRaw: vi.fn().mockResolvedValue([]),
       testAssignment: { findMany: vi.fn(async () => Array.from({ length: 65 }, (_, i) => ({ membershipId: `synthetic-${i}`, testVersionId: "form", testVersion: { testId: "logical" }, attempts: [{ status: "completed", language: "ru", results: [{ id: `r-${i}`, scoringKeyId: "key", result: { algorithm: "cognitive", total: i < 2 ? null : i % 20, maximum: 24 } }] }] }))) },
       frozenNorm: { findFirst: vi.fn(async () => null), create: vi.fn(async ({ data }: any) => { writes.push(data); return { ...data, id: "frozen", createdAt: "2026-11-21" }; }) },
       auditLog: { create: vi.fn() },

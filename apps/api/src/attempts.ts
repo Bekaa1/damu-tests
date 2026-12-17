@@ -865,9 +865,14 @@ export async function reviewResult(ctx: Context, id: string, input: unknown) {
     .parse(input);
   const r = await db.testResult.findFirst({
     where: { id, organizationId: orgId(ctx) },
-    include: { attempt: { include: { assignment: true } } },
+    include: { attempt: { include: { assignment: {
+      include: { campaign: { select: { reportWorkflow: { select: { reviewerId: true } } } } },
+    } } } },
   });
   if (!r) throw new NotFoundException();
+  const workflow = r.attempt.assignment.campaign?.reportWorkflow;
+  if (workflow && (ctx.role !== "expert" || ctx.member?.id !== workflow.reviewerId))
+    throw new ForbiddenException("Качество ответов проверяет назначенный эксперт");
   await participant(
     ctx,
     r.attempt.assignment.membershipId,

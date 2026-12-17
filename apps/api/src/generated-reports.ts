@@ -65,6 +65,7 @@ async function captureReport(
   const people = (await listPeople(ctx, campaignId, membershipId)).filter(
     (p) =>
       p.role === "employee" &&
+      (membershipId || p.teamDecision?.inScope !== false) &&
       p.total > 0 &&
       (!membershipId || p.id === membershipId),
   );
@@ -135,6 +136,7 @@ async function captureReport(
           competencyProfile: competencies,
           id: p.id,
           name: p.user.name,
+          teamDecision: p.teamDecision,
           position: p.position,
           unit: p.unit,
           category: p.category,
@@ -466,6 +468,9 @@ export async function createGeneratedReport(
       )
     : null;
   const snapshot = await captureReport(ctx, data.campaignId, data.membershipId);
+  const internalDraft = snapshot.people.some(p => p.teamDecision);
+  if (internalDraft && !automatic)
+    throw new ForbiddenException("Формирование старых версий закрыто. Используйте раздел согласования отчётов.");
   const capturedScope = {
     organizationId: orgId(ctx), campaignId: data.campaignId,
     membershipId: data.membershipId || null, kind: data.kind,
@@ -478,7 +483,7 @@ export async function createGeneratedReport(
     where: { id: "default" },
   });
   const model = settings?.aiModel || process.env.OPENROUTER_MODEL || "";
-  const providerReady = externalAiAllowed(ctx.org) && Boolean(openRouterKey(settings) && model);
+  const providerReady = !internalDraft && externalAiAllowed(ctx.org) && Boolean(openRouterKey(settings) && model);
   const providerConfig = {
     only: settings?.aiProviderAllowlist || [],
     zdr: settings?.aiZdr ?? true,
@@ -597,7 +602,8 @@ export async function generateReport(id: string, attempt = 0, attempts = 2) {
     } })));
   // Re-check the current policy for jobs queued before consent/privacy changed.
   // No provider settings, data serialization, budget or network access precedes it.
-  if (!externalAiAllowed(organization)) {
+  if (!externalAiAllowed(organization) ||
+      await db.reportWorkflow.count({ where: { campaignId: report.campaignId, organizationId: report.organizationId } })) {
     await makeFallbackAvailable(id);
     return;
   }

@@ -21,6 +21,12 @@ export type Context = {
   role: string;
 };
 export type AuthRequest = Request & { ctx: Context; authSessionId: string };
+// Deny by default, including routes added to staff controllers in the future.
+export function customerRequestAllowed(method: string, path: string) {
+  if (method === "POST") return path === "/api/me/password";
+  return method === "GET" && (path === "/api/me" ||
+    /^\/api\/client-reports(?:\/[\w-]+(?:\/pdf)?)?$/.test(path));
+}
 export class AccessGuard implements CanActivate {
   async canActivate(context: ExecutionContext) {
     const req = context.switchToHttp().getRequest<AuthRequest>();
@@ -69,6 +75,9 @@ export class AccessGuard implements CanActivate {
       throw new ForbiddenException("Демонстрационная учётная запись доступна только в демонстрационной организации");
     if (!platformAccess && org?.status !== "active")
       throw new ForbiddenException("Доступ организации приостановлен");
+    if (member?.role === "customer" && (platformAccess || org?.purpose === "pilot" ||
+        !customerRequestAllowed(req.method, req.path)))
+      throw new ForbiddenException("Доступны только утверждённые отчёты");
     if (!user.platformAdmin && participantDataExpired(member, org))
       throw new ForbiddenException("Срок хранения данных участника истёк. Обратитесь к организатору.");
     const ownScheduleRequest = (req.method === "GET" && req.path === "/api/me/schedule") ||

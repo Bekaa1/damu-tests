@@ -16,7 +16,9 @@ export async function campaignRanks(
       : provided;
   const out = new Map<string, any>();
   if (!norm) return out;
-  const { rows } = await normRoster(db, organizationId, campaignId);
+  const provenance = norm.metrics?.provenance;
+  const { rows } = await normRoster(db, organizationId, campaignId,
+    provenance?.qualityPolicy === "expert" ? provenance.reviewerId : undefined);
   for (const r of rows)
     out.set(
       r.resultId,

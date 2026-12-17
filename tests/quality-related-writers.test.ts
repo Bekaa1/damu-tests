@@ -62,7 +62,7 @@ function harness() {
   });
   const members = [member("subject"), member("expert-a", "expert"), member("expert-b", "expert")];
   const state = {
-    tables: Object.fromEntries(["membership", "user", "testAssignment", "testAttempt", "testResult", "userAnswer", "scoringKey", "testVersion", "competencyModel", "competencyConsensus", "auditLog", "fileAsset", "expertObservation", "aiReport", "finalReport", "generatedReport", "participantGroup", "frozenNorm", "verification"].map(name => [name, []])) as Tables,
+    tables: Object.fromEntries(["membership", "user", "testAssignment", "testAttempt", "testResult", "userAnswer", "scoringKey", "testVersion", "competencyModel", "competencyConsensus", "auditLog", "fileAsset", "expertObservation", "aiReport", "finalReport", "generatedReport", "reportEdition", "participantGroup", "frozenNorm", "verification"].map(name => [name, []])) as Tables,
     events: [] as string[], queries: [] as { scope: string; model: string; method: string; query: any }[],
     failAction: "", held: false,
     onLock: undefined as undefined | ((tables: Tables, table: string) => void),

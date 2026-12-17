@@ -66,8 +66,8 @@ export function NormSetup() {
               <p>
                 {t("Группа", "Топ")}: {source.data.norm.expectedCount}.{" "}
                 {t(
-                  "Исключено недостоверных профилей",
-                  "Сенімсіз бейіндер алынып тасталды",
+                  "Исключено из расчёта",
+                  "Есептеуден алынып тасталды",
                 )}
                 : {source.data.norm.excludedCount}.
               </p>

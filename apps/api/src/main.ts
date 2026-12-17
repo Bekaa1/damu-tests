@@ -24,6 +24,7 @@ import { startVideoConversion } from "./video-mp4";
 import { startVideoMaintenance } from "./video";
 import { interviewChunkBytes } from "../../../packages/core/interview";
 import { AppController } from "./controller";
+import { ReportAccessController } from "./report-access-controller";
 import { db } from "./db";
 import { startAttemptSweeper } from "./attempts";
 import { startAiWorker, aiQueue } from "./ai";
@@ -58,7 +59,7 @@ class ApiErrors implements ExceptionFilter {
     res.status(status).json({ message, status });
   }
 }
-@Module({ controllers: [AppController, VideoController] })
+@Module({ controllers: [AppController, VideoController, ReportAccessController] })
 class AppModule {}
 if (
   process.env.NODE_ENV === "production" &&

@@ -121,6 +121,7 @@ export function personalityProfile(
   person: ReportPerson,
   language: ReportLanguage,
 ) {
+  if (person.teamDecision?.hidePersonality) return [];
   const result = person.results.find(
     (r) => r.testId === "personality" && r.score && !r.score.reviewRequired,
   );
@@ -171,7 +172,7 @@ export function averagePersonalitySummary(
     ? "По всем пяти шкалам результаты группы в среднем диапазоне, выраженных особенностей нет."
     : "По всем пяти шкалам результаты в среднем диапазоне, выраженных особенностей нет.";
 }
-export function invalidProfile(person: ReportPerson) {
+export function invalidProfile(person: Pick<ReportPerson, "results">) {
   return person.results.some((r) => {
     const score = r.score;
     if (!score) return false;

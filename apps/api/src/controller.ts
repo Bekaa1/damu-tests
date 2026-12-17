@@ -216,6 +216,14 @@ export class AppController {
     return extendAttempt(req.ctx, id, body);
   }
   @Get("me") async me(@Req() req: AuthRequest) {
+    if (req.ctx.role === "customer") {
+      const { user, org, member } = req.ctx;
+      const organization = { id: org!.id, name: org!.name };
+      return {
+        user: { id: user.id, name: user.name, email: user.email, locale: "ru", mustChangePassword: user.mustChangePassword },
+        role: "customer", member: { id: member!.id, role: "customer" }, organization, organizations: [organization],
+      };
+    }
     return {
       user: {
         id: req.ctx.user.id,
@@ -338,15 +346,20 @@ export class AppController {
   }
   @Get("campaigns") async campaigns(@Req() req: AuthRequest) {
     const organizationId = orgId(req.ctx);
-    return db.campaign.findMany({
+    const rows = await db.campaign.findMany({
       where: {
         organizationId,
         ...(req.ctx.role === "employee"
           ? { assignments: { some: { membershipId: req.ctx.member!.id } } }
           : {}),
       },
+      include: { reportWorkflow: { select: { reviewerId: true } } },
       orderBy: { createdAt: "desc" },
     });
+    return rows.map(({ reportWorkflow, ...row }) => req.ctx.role === "employee" ? row : ({
+      ...row, manualReview: Boolean(reportWorkflow),
+      canApprove: req.ctx.role === "expert" && Boolean(reportWorkflow) && reportWorkflow?.reviewerId === req.ctx.member?.id,
+    }));
   }
   @Post("campaigns") campaign(@Req() req: AuthRequest, @Body() body: unknown) {
     return createCampaign(req.ctx, body);
@@ -383,6 +396,8 @@ export class AppController {
   ) {
     requireRole(req.ctx, "admin");
     const previous = await participant(req.ctx, id);
+    if (previous.role === "customer")
+      throw new ForbiddenException("Права получателей меняются в разделе доступа заказчика");
     const data = z
       .object({
         position: z.string().max(150).optional(),

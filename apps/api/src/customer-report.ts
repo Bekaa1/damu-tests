@@ -141,7 +141,9 @@ export function customerReportTemplate(
         [t("Приглашены", "Шақырылды"), String(data.passport.invited)],
         [t("Завершили", "Аяқтады"), String(data.passport.completed)],
         [
-          t(
+          snapshot.people.some(p => p.teamDecision)
+            ? t("Исключены по решению эксперта", "Сарапшының шешімімен алынып тасталды")
+            : t(
             "Исключены: недостоверный профиль",
             "Алып тасталды: сенімсіз бейін",
           ),
@@ -291,6 +293,8 @@ export function customerReportTemplate(
         t("Результаты оценки", "Бағалау нәтижелері"),
         person.position,
         normInfo +
+          (person.teamDecision?.state === "excluded"
+            ? '<p class="note">' + t("Результаты исключены из командной статистики по решению эксперта.", "Нәтижелер сарапшының шешімімен топтық статистикадан алынып тасталды.") + "</p>" : "") +
           holdingPositionReferenceHtml(frozenHoldingPositionReference(person.competencyProfile), lang, e) +
           section(
             t("Выводы по результатам тестов", "Тест нәтижелері бойынша қорытындылар"),
@@ -328,7 +332,9 @@ export function customerReportTemplate(
           "Пять основных шкал самоописания",
           "Өзіндік сипаттаудың бес негізгі шкаласы",
         ),
-        personalityCaveat + domains
+        personalityCaveat + (person.teamDecision?.hidePersonality
+          ? '<p class="note">' + t("Профиль не интерпретируется, ответы однообразны.", "Жауаптар біркелкі болғандықтан бейін түсіндірілмейді.") + "</p>"
+          : domains
           .map((s) =>
             bar(
               reportText(s.name, lang),
@@ -344,7 +350,7 @@ export function customerReportTemplate(
             personalityOverview
               ? [{ text: personalityOverview }]
               : content.personality,
-          ),
+          )),
       ) +
       page(
         t(

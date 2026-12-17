@@ -14,6 +14,24 @@ export const auth = betterAuth({
   basePath: "/api/auth",
   secret: process.env.BETTER_AUTH_SECRET,
   trustedOrigins: trustedOrigins(),
+  databaseHooks: {
+    session: {
+      create: {
+        after: async (session) => {
+          const customers = await db.membership.findMany({
+            where: { userId: session.userId, role: "customer", status: "active" },
+            select: { id: true, organizationId: true },
+          });
+          if (customers.length) await db.auditLog.createMany({
+            data: customers.map(m => ({
+              action: "report.customer_login", organizationId: m.organizationId,
+              actorId: session.userId, entityId: m.id,
+            })),
+          });
+        },
+      },
+    },
+  },
   emailAndPassword: {
     enabled: true,
     disableSignUp: true,

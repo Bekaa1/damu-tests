@@ -6,17 +6,20 @@ import { requireRole, orgId, type Context } from "./access";
 import { getCampaign } from "./people";
 import {
   buildFrozenPayload,
+  excludedNormResult,
   type NormResult,
 } from "../../../packages/core/frozen-norms";
-import { invalidProfile } from "../../../packages/core/report-policy";
+import { decisionView } from "./report-evidence";
+import type { Prisma } from "@prisma/client";
 import { usableAttempt } from "../../../packages/core/result-validity";
 export async function normRoster(
-  client: any,
+  client: Prisma.TransactionClient,
   organizationId: string,
   campaignId: string,
+  reviewerId?: string,
 ) {
-  const tasks = await client.testAssignment.findMany({
-    where: { organizationId, campaignId, membership: { role: "employee" } },
+  const assignments = await client.testAssignment.findMany({
+    where: { organizationId, campaignId, membership: { role: "employee", ...(reviewerId ? { status: "active" } : {}) } },
     include: {
       testVersion: { select: { testId: true } },
       attempts: {
@@ -26,6 +29,9 @@ export async function normRoster(
       },
     },
   });
+  const outside = reviewerId ? new Set(assignments.filter(a =>
+    a.expertId !== reviewerId && !a.assessorIds.includes(reviewerId)).map(a => a.membershipId)) : null;
+  const tasks = outside ? assignments.filter(a => !outside.has(a.membershipId)) : assignments;
   const members = [
     ...new Set(tasks.map((t: any) => t.membershipId)),
   ] as string[];
@@ -51,9 +57,19 @@ export async function normRoster(
       .filter((t: any) => t.membershipId === id)
       .every((t: any) => usableAttempt(t.attempts[0])),
   );
+  if (reviewerId) {
+    const decisions = new Map((await client.teamDecision.findMany({
+      where: { organizationId, campaignId },
+    })).map(d => [d.membershipId, d]));
+    for (const id of members) {
+      const results = rows.filter(r => r.membershipId === id);
+      const decision = decisionView(results, decisions.get(id), true);
+      for (const r of results) r.teamDecision = decision;
+    }
+  }
   const excluded = new Set(
     rows
-      .filter((r) => invalidProfile({ results: [r] } as any))
+      .filter(excludedNormResult)
       .map((r) => r.membershipId),
   );
   return {
@@ -62,7 +78,8 @@ export async function normRoster(
     rows,
     completed: completed.length,
     excluded: excluded.size,
-    pendingQuality: rows.filter((r) => r.score?.reviewRequired).length,
+    pendingQuality: rows.filter(r => r.score?.reviewRequired && (!r.teamDecision ||
+      (!excludedNormResult(r) && !(r.testId === "personality" && r.teamDecision.hidePersonality)))).length,
   };
 }
 export const normMetadata = (norm: any) =>
@@ -83,11 +100,12 @@ export const normMetadata = (norm: any) =>
     : null;
 export async function getNormStatus(ctx: Context, campaignId: string) {
   requireRole(ctx, "admin", "expert");
-  await getCampaign(ctx, campaignId);
+  const campaign = await getCampaign(ctx, campaignId);
   const norm = await db.frozenNorm.findFirst({
     where: { organizationId: orgId(ctx), campaignId },
   });
-  const roster = await normRoster(db, orgId(ctx), campaignId);
+  const reviewerId = campaign?.reportWorkflow?.reviewerId;
+  const roster = await normRoster(db, orgId(ctx), campaignId, reviewerId);
   return {
     norm: normMetadata(norm),
     expectedCount: 65,
@@ -96,6 +114,7 @@ export async function getNormStatus(ctx: Context, campaignId: string) {
     excluded: roster.excluded,
     pendingQuality: roster.pendingQuality,
     ready:
+      (!reviewerId || (ctx.role === "expert" && ctx.member?.id === reviewerId)) &&
       !norm &&
       roster.members.length === 65 &&
       roster.completed === 65 &&
@@ -131,7 +150,13 @@ export async function freezeNorm(
           where: { organizationId: orgId(ctx), campaignId },
         });
         if (existing) return normMetadata(existing);
-        const roster = await normRoster(tx, orgId(ctx), campaignId);
+        // The original norm, if any, was returned above. Only a first freeze
+        // can consume new decisions. Serialize it with the reviewer's edits.
+        const [workflow] = await tx.$queryRaw<{ reviewerId: string }[]>`SELECT "reviewerId" FROM report_workflows
+          WHERE "campaignId" = ${campaignId} AND "organizationId" = ${orgId(ctx)} FOR UPDATE`;
+        if (workflow && (ctx.role !== "expert" || ctx.member?.id !== workflow.reviewerId))
+          throw new ForbiddenException("Норму фиксирует только назначенный эксперт");
+        const roster = await normRoster(tx, orgId(ctx), campaignId, workflow?.reviewerId);
         if (
           ctx.role === "expert" &&
           roster.members.some(
@@ -159,6 +184,7 @@ export async function freezeNorm(
           ...buildFrozenPayload(roster.rows, data.languageMode),
           provenance: {
             source: "campaign",
+            ...(workflow ? { qualityPolicy: "expert", reviewerId: workflow.reviewerId } : {}),
             // Country is an explicit source-sample attribute, never inferred
             // from the organization, host location, or interface language.
             country: (campaign as any).country || null,

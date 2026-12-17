@@ -61,7 +61,12 @@ export function dataReport(
     if (overview) result.personality = [statement(overview)];
     result.summary = [
       statement(
-        t(
+        snapshot.people.some(p => p.teamDecision)
+          ? t(
+              `В статистике — ${data.passport.included}. Исключено по решению эксперта — ${data.passport.excluded}.`,
+              `Статистикаға енгізілгені — ${data.passport.included}. Сарапшының шешімімен алынып тасталғаны — ${data.passport.excluded}.`,
+            )
+          : t(
           `В статистику включены ${data.passport.included} участников. Недостоверных профилей: ${data.passport.excluded}.`,
           `Статистикаға ${data.passport.included} қатысушы қосылды. Сенімсіз бейіндер: ${data.passport.excluded}.`,
         ),

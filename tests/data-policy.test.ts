@@ -8,7 +8,7 @@ import { clearExpiredParticipantCache } from "../packages/core/pilot-cache";
 const fixture = vi.hoisted(() => {
   const methods = ["findUnique", "findUniqueOrThrow", "findFirst", "findMany", "count", "update", "updateMany", "delete", "deleteMany", "create"];
   const db: any = {};
-  for (const name of ["membership", "organization", "user", "testAssignment", "testAttempt", "testResult", "generatedReport", "fileAsset", "aiReport", "finalReport", "expertObservation", "auditLog", "competencyConsensus", "participantGroup", "userAnswer", "frozenNorm", "verification", "session"])
+  for (const name of ["membership", "organization", "user", "testAssignment", "testAttempt", "testResult", "generatedReport", "reportEdition", "fileAsset", "aiReport", "finalReport", "expertObservation", "auditLog", "competencyConsensus", "participantGroup", "userAnswer", "frozenNorm", "verification", "session"])
     db[name] = Object.fromEntries(methods.map(method => [method, vi.fn(() => { throw Error(`Unstubbed database call: ${name}.${method}`); })]));
   db.$queryRaw = vi.fn();
   db.$transaction = vi.fn((work: any) => work(db));
@@ -191,7 +191,7 @@ function prepareErasure(shared = false) {
   fixture.db.membership.delete.mockResolvedValue({});
   fixture.db.$queryRaw.mockResolvedValue([]);
   fixture.removeStoredFiles.mockResolvedValue(undefined);
-  for (const name of ["testAssignment", "testAttempt", "testResult", "generatedReport", "fileAsset", "aiReport", "finalReport", "expertObservation", "auditLog", "competencyConsensus", "participantGroup", "userAnswer", "frozenNorm", "verification", "session"]) {
+  for (const name of ["testAssignment", "testAttempt", "testResult", "generatedReport", "reportEdition", "fileAsset", "aiReport", "finalReport", "expertObservation", "auditLog", "competencyConsensus", "participantGroup", "userAnswer", "frozenNorm", "verification", "session"]) {
     fixture.db[name].findMany.mockResolvedValue([]);
     fixture.db[name].deleteMany.mockResolvedValue({ count: 0 });
     fixture.db[name].updateMany.mockResolvedValue({ count: 0 });
@@ -223,7 +223,7 @@ describe("generalized erasure execution", () => {
     expect(fixture.db.user.delete).not.toHaveBeenCalled();
     expect(fixture.db.session.deleteMany).not.toHaveBeenCalled();
     expect(fixture.db.verification.deleteMany).not.toHaveBeenCalled();
-    for (const name of ["testAssignment", "testAttempt", "testResult", "generatedReport", "fileAsset", "aiReport", "finalReport", "expertObservation", "competencyConsensus", "participantGroup", "userAnswer", "frozenNorm"])
+    for (const name of ["testAssignment", "testAttempt", "testResult", "generatedReport", "reportEdition", "fileAsset", "aiReport", "finalReport", "expertObservation", "competencyConsensus", "participantGroup", "userAnswer", "frozenNorm"])
       for (const [input] of fixture.db[name].deleteMany.mock.calls) expect(input.where.organizationId).toBe(m.organizationId);
   });
   it.each(["admin", "expert", "platform-admin"])("does not erase protected %s", async role => {
@@ -236,9 +236,14 @@ describe("generalized erasure execution", () => {
     const m = prepareErasure();
     fixture.db.fileAsset.findMany.mockResolvedValue([{ id: "private-file", storageKey: "org-real/subject-member/key", name: "synthetic.txt" }]);
     fixture.db.generatedReport.findMany.mockResolvedValue([{ id: "legacy-team", campaignId: "old-campaign", membershipId: null, participantIds: [], snapshot: { participants: [{ id: m.id }] } }]);
+    fixture.db.reportEdition.findMany.mockResolvedValue([
+      { id: "current-edition", campaignId: "campaign", participantIds: [m.id] },
+      { id: "unrelated-edition", campaignId: "campaign", participantIds: ["other"] },
+    ]);
     fixture.db.auditLog.findMany.mockResolvedValue([{ id: "name-only", organizationId: m.organizationId, detail: { name: m.user.name } }, { id: "file-only", organizationId: m.organizationId, detail: { asset: "private-file" } }, { id: "unrelated", organizationId: m.organizationId, detail: { name: "Other Fixture" } }]);
     expect(await retention.eraseExpiredParticipant(m.id, now)).toBe(true);
     expect(fixture.db.generatedReport.deleteMany).toHaveBeenCalledWith({ where: { organizationId: m.organizationId, id: { in: ["legacy-team"] } } });
+    expect(fixture.db.reportEdition.deleteMany).toHaveBeenCalledWith({ where: { organizationId: m.organizationId, id: { in: ["current-edition"] } } });
     expect(fixture.db.auditLog.deleteMany.mock.calls.some(([input]: [any]) => JSON.stringify(input.where.id) === JSON.stringify({ in: ["name-only", "file-only"] }))).toBe(true);
   });
   it("removes same-tenant final/AI reports that reference erased results or files, not just direct ownership", async () => {

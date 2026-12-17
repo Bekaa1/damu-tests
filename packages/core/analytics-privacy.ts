@@ -1,9 +1,10 @@
 import { usableScore } from "./result-validity";
+import type { TeamDecisionView } from "./team-decision";
 
 export const MIN_ANALYTICAL_GROUP = 5;
 const GROUPINGS = ["unit", "position", "category"] as const;
 type Grouping = typeof GROUPINGS[number];
-type Row = { id: string; role?: string; unit?: string; position?: string; category?: string; status?: string; results?: any[] };
+type Row = { id: string; role?: string; unit?: string; position?: string; category?: string; status?: string; results?: any[]; teamDecision?: TeamDecisionView };
 type Group = { label: string; count: number; completed: number; percent: number };
 type Method = { id: string; name: unknown; n: number; score: { total?: number; maximum?: number; scales?: Record<string, any> } };
 type Cohort = Set<string>;
@@ -28,7 +29,7 @@ const sameCohort = (a: Cohort, b: Cohort) => a.size === b.size && [...a].every((
  * Method cohorts take precedence; grouping cannot reintroduce their complement.
  */
 export function privateAnalytics(rows: readonly Row[], grouping: Grouping) {
-  const people = [...new Map(rows.filter((p) => p.role === "employee").map((p) => [p.id, p])).values()];
+  const people = [...new Map(rows.filter((p) => p.role === "employee" && p.teamDecision?.inScope !== false).map((p) => [p.id, p])).values()];
   let suppressed = false, complementarySuppressed = false;
   let groupCandidates: { grouping: Grouping; members: Cohort; value: Group }[] = [];
   for (const mode of GROUPINGS) {
@@ -47,8 +48,12 @@ export function privateAnalytics(rows: readonly Row[], grouping: Grouping) {
   }
   const comparable = new Map<string, Map<string, any>>();
   for (const person of people) {
+    // Completion counts still describe the roster. Statistical measures
+    // follow the same expert decision as the current campaign's team report.
+    if (person.teamDecision && (person.status !== "completed" || person.teamDecision.state === "excluded")) continue;
     for (const result of person.results || []) {
       if (!usableScore(result.score) || result.score?.reviewRequired) continue;
+      if (result.testId === "personality" && person.teamDecision?.hidePersonality) continue;
       const id = [result.testVersionId, result.scoringKeyId, result.language].join(":");
       const members = comparable.get(id) || new Map<string, any>();
       // A repeated result is still one participant, not an extra sample.
